@@ -342,8 +342,8 @@ def write_live_clips(folder, stems, bpm, key=None, ffprobe="ffprobe",
     return written
 
 
-def update_info(folder, analysis, extras=None):
-    """Merge an `analysis` block into an existing info.json. Never raises."""
+def set_info_block(folder, key, block):
+    """Replace one top-level block of an existing info.json. Never raises."""
     path = Path(folder) / "info.json"
     try:
         info = json.loads(path.read_text())
@@ -351,7 +351,16 @@ def update_info(folder, analysis, extras=None):
         return False
     if not isinstance(info, dict):
         return False
+    info[key] = block
+    try:
+        path.write_text(json.dumps(info, indent=2) + "\n")
+        return True
+    except OSError:
+        return False
 
+
+def update_info(folder, analysis, extras=None):
+    """Merge an `analysis` block into an existing info.json. Never raises."""
     block = {
         "bpm": analysis.get("bpm"),
         "bpm_confidence": analysis.get("bpm_confidence"),
@@ -361,10 +370,4 @@ def update_info(folder, analysis, extras=None):
         "key_confidence": analysis.get("key_confidence"),
     }
     block.update(extras or {})
-    info["analysis"] = block
-
-    try:
-        path.write_text(json.dumps(info, indent=2) + "\n")
-        return True
-    except OSError:
-        return False
+    return set_info_block(folder, "analysis", block)

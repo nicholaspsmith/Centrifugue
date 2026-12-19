@@ -160,6 +160,21 @@ def test_a_midi_file_is_not_mistaken_for_a_stem(tmp_path):
         tmp_path / "bass_124bpm_Fmin.flac"]
 
 
+def test_set_info_block_adds_a_key_and_keeps_the_rest(tmp_path):
+    (tmp_path / "info.json").write_text(json.dumps(
+        {"schema_version": 1, "analysis": {"bpm": 124.0}}))
+    assert postprocess.set_info_block(tmp_path, "midi", {"enabled": True})
+    info = json.loads((tmp_path / "info.json").read_text())
+    assert info == {"schema_version": 1, "analysis": {"bpm": 124.0},
+                    "midi": {"enabled": True}}
+
+
+def test_set_info_block_tolerates_a_missing_or_broken_file(tmp_path):
+    assert postprocess.set_info_block(tmp_path, "midi", {}) is False
+    (tmp_path / "info.json").write_text("[1, 2]")
+    assert postprocess.set_info_block(tmp_path, "midi", {}) is False
+
+
 def test_mp3_tags_use_id3_frame_names():
     args = postprocess._tag_arguments(".mp3", 124.0, "Fmin", "4A")
     assert "TBPM=124" in args and "TKEY=Fmin" in args
