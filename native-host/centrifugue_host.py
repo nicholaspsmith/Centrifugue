@@ -30,6 +30,7 @@ from centrifugue_naming import slugify, resolve_output_folder, publish_folder
 from centrifugue_info import build_info, probe_environment
 import centrifugue_postprocess as postprocess
 import centrifugue_midi as midi
+import centrifugue_tab as tab
 from centrifugue_cookies import resolve_cookie_spec, find_profiles, score_profile
 from centrifugue_separator import (VOCAL_MODELS, VOCAL_OVERLAP, SIX_STEM_MODEL,
                                    SIX_STEMS, vocal_split, six_stem_split,
@@ -748,20 +749,60 @@ def analyse_stem_folder(folder, config, ffmpeg=None, ffprobe=None,
     return analysis
 
 
-def transcribe_stem_folder(folder, config, bpm, log=log_debug, only=None):
+def transcribe_stem_folder(folder, config, bpm, log=log_debug, only=None,
+                           notes=None, problems=None):
     """Write a `.mid` beside each pitched stem; return info.json's `midi` block.
 
     Never raises and never fails a job: MIDI is a bonus on top of the stems,
     and the block says why when nothing was written. `only` limits the run
-    to the named stems.
+    to the named stems. `notes` and `problems` are the tab stage's: see
+    midi.transcribe_stems.
     """
     try:
         return midi.transcribe_stems(
             postprocess.find_stems(folder), config, bpm,
-            midi.find_python(PROJECT_ROOT), log=log, only=only)
+            midi.find_python(PROJECT_ROOT), log=log, only=only,
+            notes=notes, problems=problems)
     except Exception as exc:
         log(f'midi failed: {exc}')
         return midi.info_block(True, reason=f'failed: {exc}')
+
+
+def tab_notes(folder, config, bpm, scratch, only=None, tunings=None):
+    """{stem: note-event file} for the stems that are going to get a tab.
+
+    Empty when no tab will be written, so Basic Pitch is not run for
+    nothing. The files go in `scratch`; nothing is written here.
+    """
+    try:
+        if not tab.will_run(config, midi.find_python(PROJECT_ROOT), bpm):
+            return {}
+        jobs, _ = tab.plan_jobs(postprocess.find_stems(folder),
+                                tab.tab_settings(config), only, tunings)
+        return {job['stem']: Path(scratch) / f"{job['stem']}.notes.json"
+                for job in jobs}
+    except Exception:
+        return {}
+
+
+def tab_stem_folder(folder, config, bpm, notes, title=None, final_name=None,
+                    problems=None, log=log_debug, only=None, tunings=None):
+    """Write a `.gp5` beside each guitar and bass stem; return the `tab` block.
+
+    Never raises and never fails a job, like the MIDI step. `notes` are the
+    note-event files that step left; `final_name` is the folder's name once
+    published, which the all-tracks file is named after.
+    """
+    try:
+        folder = Path(folder)
+        return tab.write_tabs(
+            postprocess.find_stems(folder), config, bpm,
+            midi.find_python(PROJECT_ROOT), notes, title=title,
+            combined=folder / f'{final_name or folder.name}{tab.SUFFIX}',
+            problems=problems, log=log, only=only, tunings=tunings)
+    except Exception as exc:
+        log(f'tab failed: {exc}')
+        return tab.info_block(True, reason=f'failed: {exc}')
 
 
 def run_stem_separation_background(job_id, url, quality, genre, title):
@@ -1092,13 +1133,34 @@ def run_stem_separation_background(job_id, url, quality, genre, title):
                     entry['filename'] = renamed[entry['filename']]
 
         # After analysis: the files carry their final names by now, and the
-        # MIDI is written at the tempo that was just detected
-        if midi.will_run(config, midi.find_python(PROJECT_ROOT)):
-            write_progress('finalizing', 'Transcribing MIDI...', percent=97,
-                          job_id=job_id, video_title=title, action='download_stems',
-                          quality=quality, genre=genre)
-        midi_info = transcribe_stem_folder(
-            staging, config, analysis.get('bpm') if analysis else None)
+        # MIDI is written at the tempo that was just detected. The tabs
+        # come from the same Basic Pitch run, through its note events.
+        bpm = analysis.get('bpm') if analysis else None
+        try:
+            scratch = tempfile.mkdtemp(prefix='centrifugue-notes-')
+        except OSError as exc:
+            # No scratch folder, no note events: the tabs say so, the job goes on
+            log_debug(f'no scratch folder for note events: {exc}')
+            scratch = None
+        try:
+            notes = tab_notes(staging, config, bpm, scratch)
+            problems = {}
+            if midi.will_run(config, midi.find_python(PROJECT_ROOT)) or notes:
+                write_progress('finalizing', 'Transcribing MIDI...', percent=97,
+                              job_id=job_id, video_title=title,
+                              action='download_stems', quality=quality, genre=genre)
+            midi_info = transcribe_stem_folder(
+                staging, config, bpm, notes=notes, problems=problems)
+            if notes:
+                write_progress('finalizing', 'Writing tabs...', percent=98,
+                              job_id=job_id, video_title=title,
+                              action='download_stems', quality=quality, genre=genre)
+            tab_info = tab_stem_folder(
+                staging, config, bpm, notes, title=title,
+                final_name=target.name, problems=problems)
+        finally:
+            if scratch:
+                shutil.rmtree(scratch, ignore_errors=True)
 
         if config.get('write_info_json', True):
             ext = Path(copied_files[0]['filename']).suffix.lstrip('.')
@@ -1134,6 +1196,7 @@ def run_stem_separation_background(job_id, url, quality, genre, title):
                     'live_clips': analysis.get('live_clips'),
                 }
             info['midi'] = midi_info
+            info['tab'] = tab_info
             (staging / 'info.json').write_text(json.dumps(info, indent=2) + '\n')
 
         publish_folder(staging, target, overwrite)
