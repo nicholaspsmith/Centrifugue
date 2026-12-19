@@ -30,6 +30,8 @@ from centrifugue_naming import slugify, resolve_output_folder, publish_folder
 from centrifugue_info import build_info, probe_environment
 import centrifugue_postprocess as postprocess
 from centrifugue_cookies import resolve_cookie_spec, find_profiles, score_profile
+from centrifugue_separator import (VOCAL_MODELS, VOCAL_OVERLAP, vocal_split,
+                                   first_working)
 import centrifugue_queue as jobq
 
 # Ensure Homebrew binaries are in PATH
@@ -43,9 +45,9 @@ PROJECT_ROOT = SCRIPT_DIR.parent
 DEMUCS_VENV = PROJECT_ROOT / 'venv-demucs'
 DEMUCS_PYTHON = DEMUCS_VENV / 'bin' / 'python'
 
-# audio-separator (BS-RoFormer) for the Ultra preset's vocal stage
+# audio-separator runs the RoFormer checkpoints for Ultra's vocal stage.
+# Which checkpoints is decided in centrifugue_separator.
 SEPARATOR_BIN = DEMUCS_VENV / 'bin' / 'audio-separator'
-ROFORMER_MODEL = 'model_bs_roformer_ep_317_sdr_12.9755.ckpt'
 MODEL_CACHE_DIR = PROJECT_ROOT / '.cache' / 'audio-separator-models'
 
 # Quality presets for stem separation
@@ -67,13 +69,13 @@ QUALITY_PRESETS = {
         'description': 'Fine-tuned model, good quality'
     },
     'ultra': {
-        'model': 'htdemucs_ft',   # stage 2; stage 1 is BS-RoFormer
+        'model': 'htdemucs_ft',   # stage 2; stage 1 is a RoFormer
         'engine': 'hybrid',
         'shifts': 0,
         'overlap': 0.5,
         'cpu_limit': 500,
         'time_multiplier': 2.5,
-        'description': 'Hybrid BS-RoFormer + Demucs, best quality'
+        'description': 'Hybrid RoFormer + Demucs, best quality'
     }
 }
 
@@ -603,11 +605,12 @@ def run_demucs_stage(input_file, output_root, model, shifts, overlap, use_flac, 
     return stems or None
 
 
-def run_roformer_stage(audio_file, output_dir, progress_cb):
-    """Run BS-RoFormer vocal separation via audio-separator.
+def run_separator_model(audio_file, output_dir, progress_cb, model):
+    """Run one audio-separator checkpoint; return its FLAC outputs, or None.
 
-    Returns (vocals_path, instrumental_path) or None on any failure —
-    caller falls back to a plain Demucs run.
+    `model` is an entry from centrifugue_separator. Any failure — binary
+    missing, download refused, model will not load — is a None, never an
+    exception: every caller has something else to try.
     """
     global active_process
 
@@ -616,10 +619,11 @@ def run_roformer_stage(audio_file, output_dir, progress_cb):
 
     cmd = [
         str(SEPARATOR_BIN), str(audio_file),
-        '-m', ROFORMER_MODEL,
+        '-m', model['name'],
         '--model_file_dir', str(MODEL_CACHE_DIR),
         '--output_dir', str(output_dir),
         '--output_format', 'FLAC',
+        '--mdxc_overlap', str(VOCAL_OVERLAP),
     ]
 
     try:
@@ -638,15 +642,21 @@ def run_roformer_stage(audio_file, output_dir, progress_cb):
         active_process = None
         if returncode != 0:
             return None
-
-        vocals = next(Path(output_dir).glob('*(Vocals)*'), None)
-        instrumental = next(Path(output_dir).glob('*(Instrumental)*'), None)
-        if vocals and instrumental:
-            return vocals, instrumental
-        return None
+        return sorted(Path(output_dir).glob('*.flac')) or None
     except Exception:
         active_process = None
         return None
+
+
+def run_roformer_stage(audio_file, output_dir, progress_cb, model):
+    """Run one RoFormer vocal checkpoint via audio-separator.
+
+    `model` is an entry of VOCAL_MODELS. Returns (vocals_path,
+    instrumental_path) or None on any failure — the caller moves on to the
+    next checkpoint, and to a plain Demucs run once none is left.
+    """
+    outputs = run_separator_model(audio_file, output_dir, progress_cb, model)
+    return vocal_split(outputs) if outputs else None
 
 
 def analyse_stem_folder(folder, config, ffmpeg=None, ffprobe=None,
@@ -852,12 +862,6 @@ def run_stem_separation_background(job_id, url, quality, genre, title):
             roformer_out = temp_path / 'roformer'
             stage1_hi = 90 if genre == 'hiphop' else 55
 
-            if not (MODEL_CACHE_DIR / ROFORMER_MODEL).exists():
-                write_progress('processing', 'Downloading AI model (one-time)...',
-                              percent=10, estimated_seconds=estimated_seconds,
-                              job_id=job_id, video_title=title,
-                              action='download_stems', quality=quality, genre=genre)
-
             def stage1_progress(pct):
                 overall = 10 + int(pct / 100 * (stage1_hi - 10))
                 write_progress('processing', f'Separating vocals... {pct}%',
@@ -865,11 +869,26 @@ def run_stem_separation_background(job_id, url, quality, genre, title):
                               job_id=job_id, video_title=title,
                               action='download_stems', quality=quality, genre=genre)
 
-            stage1 = run_roformer_stage(audio_file, roformer_out, stage1_progress)
+            def stage1_attempt(model):
+                if not (MODEL_CACHE_DIR / model['name']).exists():
+                    write_progress('processing', 'Downloading AI model (one-time)...',
+                                  percent=10, estimated_seconds=estimated_seconds,
+                                  job_id=job_id, video_title=title,
+                                  action='download_stems', quality=quality, genre=genre)
+                # A folder per checkpoint: a failed attempt can leave partial
+                # files behind, and the next one must not pick them up
+                attempt_out = roformer_out / Path(model['name']).stem
+                result = run_roformer_stage(audio_file, attempt_out,
+                                            stage1_progress, model)
+                if result is None:
+                    log_debug(f"vocal checkpoint failed: {model['name']}")
+                return result
+
+            vocal_model, stage1 = first_working(VOCAL_MODELS, stage1_attempt)
 
             if stage1 is not None:
-                models_used.append({'stage': 'vocals', 'kind': 'bs-roformer',
-                                    'name': ROFORMER_MODEL})
+                models_used.append({'stage': 'vocals', 'kind': vocal_model['kind'],
+                                    'name': vocal_model['name']})
                 vocals_path, instrumental_path = stage1
                 if genre == 'hiphop':
                     # Instrumental IS the beat — skip stage 2 entirely

@@ -111,15 +111,21 @@ echo "  Installing librosa (key/BPM detection)..."
 "$VENV_DIR/bin/pip" install --quiet "librosa>=0.10"
 echo "  [OK] librosa installed"
 
-# Pre-download the BS-RoFormer model so the first Ultra run doesn't stall
+# Pre-download the vocal checkpoint so the first Ultra run doesn't stall.
+# The name comes from the host's own list, so the two cannot drift apart.
 MODEL_CACHE_DIR="$SCRIPT_DIR/.cache/audio-separator-models"
 mkdir -p "$MODEL_CACHE_DIR"
-if [ -f "$MODEL_CACHE_DIR/model_bs_roformer_ep_317_sdr_12.9755.ckpt" ]; then
-    echo "  [OK] BS-RoFormer model already downloaded"
+VOCAL_MODEL=$("$VENV_DIR/bin/python" -c "
+import sys
+sys.path.insert(0, sys.argv[1])
+import centrifugue_separator
+print(centrifugue_separator.VOCAL_MODELS[0]['name'])" "$NATIVE_HOST_DIR")
+if [ -f "$MODEL_CACHE_DIR/$VOCAL_MODEL" ]; then
+    echo "  [OK] Ultra vocal model already downloaded"
 else
-    echo "  Pre-downloading BS-RoFormer model (~640 MB, one-time)..."
+    echo "  Pre-downloading the Ultra vocal model (one-time)..."
     "$VENV_DIR/bin/audio-separator" --download_model_only \
-        -m model_bs_roformer_ep_317_sdr_12.9755.ckpt \
+        -m "$VOCAL_MODEL" \
         --model_file_dir "$MODEL_CACHE_DIR" \
         || echo "  [WARN] Model pre-download failed (offline?) - it will download on first Ultra run"
 fi
