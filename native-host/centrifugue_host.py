@@ -1536,8 +1536,12 @@ def run_analyze_mode(args):
         # at the old tempo no longer line up. Only the files info.json
         # records are redone: `midi` and `tab` are the commands that add
         # them, and a file with no record may be the user's own.
-        # The rename above moved the tabs with their stems whatever was
-        # asked for, so the record follows them even under --no-tab
+        # The rename above moved the `.mid` and `.gp5` files with their
+        # stems whatever was asked for, so the records follow them even
+        # under --no-midi and --no-tab
+        recorded = recorded_info.get('midi')
+        if midi.follow_renames(recorded, stems):
+            postprocess.set_info_block(folder, 'midi', recorded)
         tab_recorded = recorded_info.get('tab')
         if tab.follow_renames(tab_recorded, stems):
             postprocess.set_info_block(folder, 'tab', tab_recorded)
@@ -1552,9 +1556,6 @@ def run_analyze_mode(args):
                          for name in tab_stale}
 
             if not parsed.no_midi:
-                recorded = recorded_info.get('midi')
-                if midi.follow_renames(recorded, stems):
-                    postprocess.set_info_block(folder, 'midi', recorded)
                 stale = midi.stale_stems(recorded, bpm, stems)
                 if stale and midi.will_run(config, python):
                     block = transcribe_stem_folder(
