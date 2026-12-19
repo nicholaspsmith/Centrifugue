@@ -91,14 +91,16 @@ echo "  Installing Demucs (this may take a few minutes the first time)..."
 "$VENV_DIR/bin/pip" install --quiet "demucs>=4.1.0"
 echo "  [OK] Demucs installed"
 
-# Install audio-separator for BS-RoFormer (Ultra preset).
+# Install audio-separator for the RoFormer models (Ultra, 6 Stems).
 # torch and torchvision stay pinned as a matched pair: audio-separator
 # resolves torch on its own and can pull a build torchvision doesn't match.
-echo "  Installing audio-separator (BS-RoFormer support)..."
+# audioread is imported by audio-separator but missing from its declared
+# dependencies since librosa 1.0 stopped pulling it in.
+echo "  Installing audio-separator (RoFormer models)..."
 # Leftovers from Demucs 4.0 that nothing imports any more. In an older venv
 # they stay pinned to the torch they came with and would fight the upgrade.
 "$VENV_DIR/bin/pip" uninstall --quiet --yes torchaudio torchcodec openunmix 2>/dev/null || true
-"$VENV_DIR/bin/pip" install --quiet "audio-separator[cpu]" \
+"$VENV_DIR/bin/pip" install --quiet "audio-separator[cpu]>=0.49.1" audioread \
     "torch==2.13.0" "torchvision==0.28.*"
 echo "  [OK] audio-separator installed"
 
