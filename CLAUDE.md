@@ -35,7 +35,7 @@ centrifugue/
 - Content scripts for YouTube DOM manipulation
 
 ### Native Host (Python)
-- Python 3.9+
+- Python 3.10+
 - Demucs (Meta's audio source separation)
 - yt-dlp (YouTube audio download)
 - FFmpeg (audio processing)
@@ -103,6 +103,7 @@ Follow the project principles defined in `.specify/memory/constitution.md`:
 | File | Purpose |
 |------|---------|
 | `native-host/centrifugue_host.py` | Core stem separation logic, native messaging |
+| `native-host/centrifugue_separator.py` | Which audio-separator checkpoints run (Ultra vocals, 6 Stems) and how their output files are matched |
 | `native-host/centrifugue_analysis.py` | Key/BPM detection; pure naming helpers. Runs under the Demucs venv |
 | `native-host/centrifugue_ableton.py` | `.als` Live Set + `.alc` Live Clip writers, `.asd` warp-marker reader |
 | `native-host/centrifugue_postprocess.py` | Post-separation pipeline: rename, tag, write sidecars |
