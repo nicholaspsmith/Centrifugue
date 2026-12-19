@@ -1,6 +1,7 @@
 import json
 import pytest
 import centrifugue_config as cc
+import centrifugue_midi
 
 
 @pytest.fixture(autouse=True)
@@ -70,3 +71,37 @@ def test_a_partial_midi_block_keeps_the_other_defaults(isolated_home):
 def test_loading_config_never_shares_the_midi_defaults():
     cc.load_config()["midi"]["stems"].append("drums")
     assert "drums" not in cc.load_config()["midi"]["stems"]
+
+
+# What the popup's Vocal MIDI setting sends through `set_config`
+VOCAL_SINGLE_TRACK = {"midi": {"params": {"vocals": {"multiple_pitch_bends": False}}}}
+
+
+def test_saving_the_vocal_midi_choice_keeps_the_rest_of_the_block():
+    saved = cc.save_config(VOCAL_SINGLE_TRACK)
+    midi = cc.load_config()["midi"]
+    assert saved["midi"] == midi
+    assert midi["params"]["vocals"] == {"multiple_pitch_bends": False}
+    assert midi["enabled"] is True
+    assert midi["stems"] == ["bass", "vocals", "other", "guitar", "piano"]
+    assert midi["params"]["bass"]["maximum_frequency"] == 400.0
+
+
+def test_saving_the_vocal_midi_choice_keeps_other_vocal_settings(isolated_home):
+    (isolated_home / "config.json").write_text(json.dumps(
+        {"midi": {"enabled": False,
+                  "params": {"vocals": {"onset_threshold": 0.6}}}}))
+    cc.save_config(VOCAL_SINGLE_TRACK)
+    midi = cc.load_config()["midi"]
+    assert midi["enabled"] is False
+    assert midi["params"]["vocals"] == {"onset_threshold": 0.6,
+                                        "multiple_pitch_bends": False}
+
+
+def test_saving_the_vocal_midi_choice_replaces_a_broken_block(isolated_home):
+    (isolated_home / "config.json").write_text(json.dumps({"midi": "nope"}))
+    cc.save_config(VOCAL_SINGLE_TRACK)
+    settings = centrifugue_midi.midi_settings(cc.load_config())
+    assert settings["enabled"] is True
+    assert settings["params"]["vocals"]["multiple_pitch_bends"] is False
+    assert settings["params"]["bass"]["maximum_frequency"] == 400.0
