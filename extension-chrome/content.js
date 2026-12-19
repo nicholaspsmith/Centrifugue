@@ -252,6 +252,7 @@ function injectStyles() {
 
     .centrifugue-options-row {
       display: flex;
+      flex-wrap: wrap;
       gap: 8px;
       margin-bottom: 12px;
     }
@@ -273,6 +274,10 @@ function injectStyles() {
     .centrifugue-option.selected {
       border-color: #9c27b0;
       background: rgba(156, 39, 176, 0.2);
+    }
+    .centrifugue-genre-option {
+      flex: 1 1 calc(50% - 4px);
+      box-sizing: border-box;
     }
     .centrifugue-genre-option.selected {
       border-color: #ff5722;
@@ -702,7 +707,8 @@ function createMenu() {
   const genres = [
     { value: "full", label: "Full", desc: "4 stems", selected: true },
     { value: "hiphop", label: "Hip Hop", desc: "Vocals + Beat", selected: false },
-    { value: "rock", label: "Rock", desc: "Vox/Drums/Bass", selected: false }
+    { value: "rock", label: "Rock", desc: "Vox/Drums/Bass", selected: false },
+    { value: "sixstem", label: "6 Stems", desc: "+ Guitar, Piano", selected: false }
   ];
 
   genres.forEach(g => {
@@ -739,7 +745,7 @@ function createMenu() {
   const qualities = [
     { value: "fast", label: "Fast", desc: "~2 min", selected: true },
     { value: "balanced", label: "Detailed", desc: "~4 min", selected: false },
-    { value: "ultra", label: "Ultra", desc: "~10 min", selected: false }
+    { value: "ultra", label: "Ultra", desc: "~6 min", selected: false }
   ];
 
   qualities.forEach(q => {

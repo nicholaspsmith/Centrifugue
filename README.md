@@ -14,7 +14,7 @@ Centrifugue is a browser extension that extracts audio stems (vocals, drums, bas
 
 - macOS (Apple Silicon recommended for GPU acceleration)
 - Firefox, Zen Browser, or Google Chrome
-- Python 3.9+
+- Python 3.10+
 - [Homebrew](https://brew.sh) (for installing dependencies)
 
 ## Installation
@@ -241,13 +241,13 @@ Keys are always present; unavailable values are `null` rather than omitted.
 | `song.video_id` | string\|null | YouTube video id, `null` if not parsed. |
 | `song.duration_seconds` | float\|null | Source audio duration. |
 | `separation` | object\|null | Present for stem jobs. |
-| `separation.genre_mode` | string | `full`, `hiphop`, or `rock`. |
+| `separation.genre_mode` | string | `full`, `hiphop`, `rock`, or `sixstem`. |
 | `separation.quality_preset` | string | `fast`, `balanced`, or `ultra`. |
 | `separation.stems` | string[] | Stem keys produced. |
 | `separation.models` | object[] | Model chain, in the order it ran. |
-| `separation.models[].stage` | string | `vocals` or `instruments`. |
-| `separation.models[].kind` | string | `bs-roformer` or `demucs`. |
-| `separation.models[].name` | string | Model identifier. |
+| `separation.models[].stage` | string | `vocals`, `instruments`, or `all` (one model produced every stem). |
+| `separation.models[].kind` | string | `mel-band-roformer`, `bs-roformer` or `demucs`. |
+| `separation.models[].name` | string | Model identifier: the checkpoint that actually ran, e.g. `vocals_mel_band_roformer.ckpt`, or a Demucs model name. |
 | `separation.models[].shifts` | int\|null | Demucs shift passes. |
 | `separation.models[].overlap` | float\|null | Demucs overlap. |
 | `audio.format` | string | Container/extension, e.g. `flac`. |
@@ -286,15 +286,17 @@ Keys are always present; unavailable values are `null` rather than omitted.
 ## Features
 
 - **One-Click MP3 Download** - Extract audio from any YouTube video
-- **AI Stem Separation** - Split audio into individual stems using Demucs and BS-RoFormer
+- **AI Stem Separation** - Split audio into individual stems using Demucs and RoFormer models
 - **Genre Modes**:
   - **Full** - All 4 stems (vocals, drums, bass, other)
   - **Hip Hop** - Vocals + Beat (combined instrumental)
   - **Rock** - Vocals, Drums, Bass
+  - **6 Stems** - Vocals, drums, bass, guitar, piano, other; see
+    [6 Stems](#6-stems)
 - **Quality Presets**:
   - **Fast** (~2 min) - Quick processing (htdemucs)
   - **Detailed** (~4 min) - Higher quality separation (fine-tuned htdemucs_ft)
-  - **Ultra** (~10 min) - Best quality: BS-RoFormer vocal separation +
+  - **Ultra** (~6 min) - Best quality: RoFormer vocal separation +
     Demucs instrument split, lossless FLAC output
 - **Floating Button** - Access directly from YouTube without opening the extension
 - **Background Processing** - Continue browsing while stems are extracted
@@ -309,11 +311,46 @@ Keys are always present; unavailable values are `null` rather than omitted.
    - **Download MP3** - Quick audio download
    - **Download Stems** - AI-powered stem separation
 4. For stems, select:
-   - Genre mode (Full, Hip Hop, or Rock)
+   - Genre mode (Full, Hip Hop, Rock, or 6 Stems)
    - Quality preset (Fast, Detailed, or Ultra)
 5. Click "Download Stems" and wait for processing
 
 You can close the popup or navigate to other videos - processing continues in the background!
+
+### Models
+
+| Used by | Model | Source |
+|---------|-------|--------|
+| Fast | Demucs `htdemucs` | [facebookresearch/demucs](https://github.com/facebookresearch/demucs), MIT |
+| Detailed; Ultra instrument split | Demucs `htdemucs_ft` | same |
+| Ultra vocals | MelBand RoFormer `vocals_mel_band_roformer.ckpt` (Kimberley Jensen) | [KimberleyJSN/melbandroformer](https://huggingface.co/KimberleyJSN/melbandroformer), MIT |
+| Ultra vocals, fallback | BS-RoFormer `model_bs_roformer_ep_317_sdr_12.9755.ckpt` | [UVR model repository](https://github.com/TRvlvr/model_repo), no licence declared |
+| 6 Stems | BS-RoFormer `BS-Roformer-SW.ckpt` | audio-separator's model mirror, licence unknown |
+
+The RoFormer checkpoints are downloaded by
+[audio-separator](https://github.com/nomadkaraoke/python-audio-separator)
+into `.cache/audio-separator-models/`, the first Ultra one by `install.sh`
+and the others the first time they are needed. Centrifugue ships none of
+them.
+
+Ultra tries its vocal checkpoints in order. If the first will not download
+or load, the next one runs and `info.json` records which; only when none
+works does the job fall back to Detailed.
+
+### 6 Stems
+
+The fourth genre mode splits a song into vocals, drums, bass, guitar, piano
+and other. One BS-RoFormer model does the whole split in a single pass and
+always writes FLAC, so **the Quality setting does not apply** to it: Fast,
+Detailed and Ultra all give the same six files, in about the time the song
+takes to play.
+
+Guitar and piano are carved out of what the other modes call `other`. A
+song with neither still gets both files; they are simply near-silent. A
+song that is mostly guitars can leave `other` near-silent instead.
+
+If the model cannot be downloaded or loaded the job is not lost: it runs
+the selected Quality preset instead and delivers the four standard stems.
 
 ### Output Structure
 
@@ -349,6 +386,7 @@ centrifugue/
 │   └── popup/              # Extension popup UI
 ├── native-host/            # Native messaging host
 │   ├── centrifugue_host.py    # Python backend
+│   ├── centrifugue_separator.py # RoFormer checkpoint choices, output matching
 │   ├── centrifugue_config.py  # User config (~/.centrifugue/config.json)
 │   ├── centrifugue_naming.py  # Slug, collision, atomic publish
 │   ├── centrifugue_info.py    # info.json builder
@@ -383,6 +421,12 @@ Pausing freezes the process rather than stopping it, so progress is kept but
 RAM and GPU memory stay allocated. That is why `max_paused_jobs` defaults to
 2. Remove a paused job instead of pausing it if you need the memory back.
 Paused jobs do not survive a reboot.
+
+### Ultra produces MP3s, or says "Ultra unavailable"
+Ultra's stems are FLAC. MP3s in an Ultra folder mean the job fell back to
+Detailed. Re-run `./install.sh`: it brings the Python environment up to
+date, which is what fixes it after a Homebrew upgrade (Demucs before 4.1
+could not write FLAC once Homebrew moved to FFmpeg 9).
 
 ### Slow processing
 - Use the "Fast" quality preset for quicker results

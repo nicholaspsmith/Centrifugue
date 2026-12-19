@@ -74,35 +74,34 @@ echo
 echo "Setting up Demucs AI environment..."
 if [ -d "$VENV_DIR" ] && [ -f "$VENV_DIR/bin/python" ]; then
     echo "  Virtual environment already exists"
-
-    # Check if demucs is installed
-    if "$VENV_DIR/bin/python" -c "import demucs" 2>/dev/null; then
-        echo "  [OK] Demucs is installed"
-    else
-        echo "  Installing Demucs..."
-        "$VENV_DIR/bin/pip" install --upgrade demucs
-    fi
 else
     echo "  Creating virtual environment..."
     python3 -m venv "$VENV_DIR"
 
     echo "  Upgrading pip..."
     "$VENV_DIR/bin/pip" install --upgrade pip
-
-    echo "  Installing Demucs (this may take a few minutes)..."
-    "$VENV_DIR/bin/pip" install demucs
-
-    echo "  [OK] Demucs installed successfully"
 fi
 
-# Install audio-separator for BS-RoFormer (Ultra preset).
-# torch/torchaudio/torchvision stay pinned as a matched set: audio-separator
-# resolves torch on its own and can pull a build torchaudio doesn't match.
-# torchcodec (pinned to the torch 2.13-compatible release) is required by
-# torchaudio.save, which demucs uses for FLAC output in the Ultra preset.
-echo "  Installing audio-separator (BS-RoFormer support)..."
-"$VENV_DIR/bin/pip" install --quiet "audio-separator[cpu]" \
-    "torch==2.13.0" "torchaudio==2.11.0" "torchvision==0.28.*" "torchcodec==0.15.*"
+# Demucs 4.1 writes FLAC through the ffmpeg command. Earlier releases went
+# through torchaudio and torchcodec, which load FFmpeg's shared libraries
+# and only know versions 4-8: once Homebrew moved to FFmpeg 9 the Ultra
+# preset's FLAC stage wrote nothing and every job fell back to Detailed.
+# Installed unconditionally so an existing venv is brought up to date.
+echo "  Installing Demucs (this may take a few minutes the first time)..."
+"$VENV_DIR/bin/pip" install --quiet "demucs>=4.1.0"
+echo "  [OK] Demucs installed"
+
+# Install audio-separator for the RoFormer models (Ultra, 6 Stems).
+# torch and torchvision stay pinned as a matched pair: audio-separator
+# resolves torch on its own and can pull a build torchvision doesn't match.
+# audioread is imported by audio-separator but missing from its declared
+# dependencies since librosa 1.0 stopped pulling it in.
+echo "  Installing audio-separator (RoFormer models)..."
+# Leftovers from Demucs 4.0 that nothing imports any more. In an older venv
+# they stay pinned to the torch they came with and would fight the upgrade.
+"$VENV_DIR/bin/pip" uninstall --quiet --yes torchaudio torchcodec openunmix 2>/dev/null || true
+"$VENV_DIR/bin/pip" install --quiet "audio-separator[cpu]>=0.49.1" audioread \
+    "torch==2.13.0" "torchvision==0.28.*"
 echo "  [OK] audio-separator installed"
 
 # librosa powers key/BPM detection. It already arrives as an audio-separator
@@ -112,15 +111,21 @@ echo "  Installing librosa (key/BPM detection)..."
 "$VENV_DIR/bin/pip" install --quiet "librosa>=0.10"
 echo "  [OK] librosa installed"
 
-# Pre-download the BS-RoFormer model so the first Ultra run doesn't stall
+# Pre-download the vocal checkpoint so the first Ultra run doesn't stall.
+# The name comes from the host's own list, so the two cannot drift apart.
 MODEL_CACHE_DIR="$SCRIPT_DIR/.cache/audio-separator-models"
 mkdir -p "$MODEL_CACHE_DIR"
-if [ -f "$MODEL_CACHE_DIR/model_bs_roformer_ep_317_sdr_12.9755.ckpt" ]; then
-    echo "  [OK] BS-RoFormer model already downloaded"
+VOCAL_MODEL=$("$VENV_DIR/bin/python" -c "
+import sys
+sys.path.insert(0, sys.argv[1])
+import centrifugue_separator
+print(centrifugue_separator.VOCAL_MODELS[0]['name'])" "$NATIVE_HOST_DIR")
+if [ -f "$MODEL_CACHE_DIR/$VOCAL_MODEL" ]; then
+    echo "  [OK] Ultra vocal model already downloaded"
 else
-    echo "  Pre-downloading BS-RoFormer model (~640 MB, one-time)..."
+    echo "  Pre-downloading the Ultra vocal model (one-time)..."
     "$VENV_DIR/bin/audio-separator" --download_model_only \
-        -m model_bs_roformer_ep_317_sdr_12.9755.ckpt \
+        -m "$VOCAL_MODEL" \
         --model_file_dir "$MODEL_CACHE_DIR" \
         || echo "  [WARN] Model pre-download failed (offline?) - it will download on first Ultra run"
 fi

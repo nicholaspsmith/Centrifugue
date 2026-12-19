@@ -181,6 +181,7 @@ function injectStyles() {
 
     .centrifugue-options-row {
       display: flex;
+      flex-wrap: wrap;
       gap: 8px;
       margin-bottom: 12px;
     }
@@ -202,6 +203,10 @@ function injectStyles() {
     .centrifugue-option.selected {
       border-color: #9c27b0;
       background: rgba(156, 39, 176, 0.2);
+    }
+    .centrifugue-genre-option {
+      flex: 1 1 calc(50% - 4px);
+      box-sizing: border-box;
     }
     .centrifugue-genre-option.selected {
       border-color: #ff5722;
@@ -457,6 +462,10 @@ function createMenu() {
             <div class="centrifugue-option-label">Rock</div>
             <div class="centrifugue-option-desc">Vox/Drums/Bass</div>
           </div>
+          <div class="centrifugue-option centrifugue-genre-option" data-genre="sixstem">
+            <div class="centrifugue-option-label">6 Stems</div>
+            <div class="centrifugue-option-desc">+ Guitar, Piano</div>
+          </div>
         </div>
 
         <div class="centrifugue-section-title">Quality</div>
@@ -471,7 +480,7 @@ function createMenu() {
           </div>
           <div class="centrifugue-option centrifugue-quality-option" data-quality="ultra">
             <div class="centrifugue-option-label">Ultra</div>
-            <div class="centrifugue-option-desc">~10 min</div>
+            <div class="centrifugue-option-desc">~6 min</div>
           </div>
         </div>
 
