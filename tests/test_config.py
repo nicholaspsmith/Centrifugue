@@ -47,3 +47,26 @@ def test_save_config_rejects_non_writable_dir():
 def test_save_config_rejects_non_string_output_dir():
     with pytest.raises(ValueError):
         cc.save_config({"output_dir": 42})
+
+
+def test_midi_defaults_are_on_for_the_pitched_stems():
+    midi = cc.load_config()["midi"]
+    assert midi["enabled"] is True
+    assert midi["stems"] == ["bass", "vocals", "other", "guitar", "piano"]
+    assert midi["params"]["bass"]["maximum_frequency"] == 400.0
+    assert midi["params"]["vocals"] == {"multiple_pitch_bends": True}
+
+
+def test_a_partial_midi_block_keeps_the_other_defaults(isolated_home):
+    (isolated_home / "config.json").write_text(json.dumps(
+        {"midi": {"params": {"bass": {"maximum_frequency": 300}}}}))
+    midi = cc.load_config()["midi"]
+    assert midi["enabled"] is True
+    assert midi["params"]["bass"] == {"maximum_frequency": 300,
+                                      "minimum_note_length": 180.0,
+                                      "melodia_trick": True}
+
+
+def test_loading_config_never_shares_the_midi_defaults():
+    cc.load_config()["midi"]["stems"].append("drums")
+    assert "drums" not in cc.load_config()["midi"]["stems"]

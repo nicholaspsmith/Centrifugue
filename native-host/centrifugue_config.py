@@ -9,6 +9,8 @@ import json
 import os
 from pathlib import Path
 
+from centrifugue_midi import DEFAULT_SETTINGS as _MIDI_DEFAULTS
+
 DEFAULT_CONFIG = {
     "output_dir": "~/Downloads",
     "naming": {"style": "lowercase_ascii", "max_length": 80},
@@ -33,6 +35,10 @@ DEFAULT_CONFIG = {
         "tempo_min": 70.0,
         "tempo_max": 180.0,
     },
+    # A .mid beside each pitched stem, transcribed by Basic Pitch in its own
+    # venv. `stems` picks which; `params` overrides Basic Pitch settings per
+    # stem. The defaults and what is accepted live in centrifugue_midi.
+    "midi": copy.deepcopy(_MIDI_DEFAULTS),
 }
 
 
