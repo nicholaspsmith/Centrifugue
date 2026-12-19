@@ -90,7 +90,8 @@ confirms it. Reopen the popup to see the new path.
 {
   "output_dir": "~/Downloads",
   "naming": { "style": "lowercase_ascii", "max_length": 80 },
-  "write_info_json": true
+  "write_info_json": true,
+  "midi": { "enabled": true, "stems": ["bass", "vocals", "other", "guitar", "piano"] }
 }
 ```
 
@@ -101,6 +102,9 @@ confirms it. Reopen the popup to see the new path.
 | `naming.max_length` | int | `80` | Maximum folder-name length before truncation. |
 | `write_info_json` | bool | `true` | Set to `false` to skip the `info.json` sidecar. |
 | `cookies_from_browser` | string | `auto` | Where yt-dlp reads YouTube cookies. `auto` scans Firefox-family profiles and picks the one with a signed-in session; or give any yt-dlp spec, e.g. `chrome` or `firefox:/path/to/profile`. |
+| `midi.enabled` | bool | `true` | Write a `.mid` beside each pitched stem. See [MIDI for each stem](#midi-for-each-stem). |
+| `midi.stems` | string[] | `bass`, `vocals`, `other`, `guitar`, `piano` | Which stems to transcribe. `drums` is never transcribed. |
+| `midi.params` | object | see [MIDI for each stem](#midi-for-each-stem) | Basic Pitch settings per stem. |
 | `max_paused_jobs` | int | `2` | Most conversions that may be paused at once. A paused job stays in memory (including GPU memory), so this is capped deliberately. `0` disables pausing. |
 
 ### Queue
@@ -136,6 +140,8 @@ Stems are named by stem type:
 ├── vocals_157bpm_C#min.flac
 ├── drums_157bpm_C#min.flac
 ├── bass_157bpm_C#min.flac
+├── vocals_157bpm_C#min.mid
+├── bass_157bpm_C#min.mid
 ├── vocals.alc
 ├── drums.alc
 ├── bass.alc
@@ -144,8 +150,9 @@ Stems are named by stem type:
 ```
 
 The `_157bpm_C#min` tail, the `.alc` clips and the `.als` come from key/BPM
-detection; see [Key and BPM detection](#key-and-bpm-detection). All can be
-turned off.
+detection; see [Key and BPM detection](#key-and-bpm-detection). The `.mid`
+files are each stem's notes; see [MIDI for each stem](#midi-for-each-stem).
+All can be turned off.
 
 Re-downloading the same song with the **same** genre and quality replaces the
 folder. A **different** genre or quality creates a separate
@@ -225,7 +232,81 @@ python3 native-host/centrifugue_host.py analyze --dry-run
 Already-analysed folders are skipped unless you pass `--force`. Re-running is
 safe: the filename suffix is replaced rather than appended, and any `.asd`
 Live wrote is renamed alongside its audio so the analysis is not orphaned.
-`--no-rename`, `--no-tags` and `--no-als` narrow what gets written.
+A stem's `.mid` is renamed with it too, and the ones `info.json` records
+are written again if the tempo changed (a `.mid` you put there yourself is
+never rewritten). `--no-rename`, `--no-tags`, `--no-als` and `--no-midi` narrow what
+gets written.
+
+### MIDI for each stem
+
+After key/BPM detection, each pitched stem is transcribed to a `.mid` beside
+it by Spotify's [Basic Pitch](https://github.com/spotify/basic-pitch):
+`bass_124bpm_Fmin.flac` gets `bass_124bpm_Fmin.mid`. Drums are skipped, since
+Basic Pitch hears pitch, not hits. It adds seconds, not minutes: about 17
+seconds for three stems of a two-and-a-half-minute song.
+
+The file is written at the detected tempo, the same one the stem's `.alc`
+warps to. Drop the `.alc` and the `.mid` at the same position in a Live Set
+and the notes sit on the audio at any project tempo. With no detected tempo
+the file is written at 120 BPM: the notes are still at the right second, but
+they will not follow a warped clip. `info.json` says which happened
+(`midi.tempo_source`).
+
+It is a transcription, not a score: expect ghost notes on dense material.
+Pitch bends are written for a bend range of 2 semitones.
+
+The vocal file keeps a bend curve for every note (`multiple_pitch_bends`).
+MIDI has one bend per channel, so Basic Pitch writes such a file as one
+track per pitch: 18 of them on the vocal this was measured on. For a
+single track, set `"vocals": { "multiple_pitch_bends": false }`; notes that
+overlap then lose their bends (about 4 in 10 on that vocal).
+
+| Stem | Settings that differ from Basic Pitch's defaults |
+|------|--------------------------------------------------|
+| `bass` | `maximum_frequency` 400 Hz, `minimum_note_length` 180 ms, `melodia_trick` on |
+| `vocals` | `multiple_pitch_bends` on (one track per pitch) |
+| `other`, `guitar`, `piano` | none |
+
+Override any of them per stem in `~/.centrifugue/config.json`:
+
+```json
+"midi": {
+  "enabled": true,
+  "stems": ["bass", "vocals", "other"],
+  "params": {
+    "bass": { "maximum_frequency": 300, "minimum_note_length": 200 },
+    "other": { "onset_threshold": 0.6 }
+  }
+}
+```
+
+Accepted settings: `onset_threshold` and `frame_threshold` (between 0 and
+1; higher means fewer notes), `minimum_note_length` (milliseconds),
+`minimum_frequency` and `maximum_frequency` (Hz, or `null` for no limit),
+`multiple_pitch_bends` and `melodia_trick` (true/false). A value that does
+not fit is ignored on its own and the default is used.
+
+Basic Pitch runs in its own environment, `venv-basicpitch`, which
+`install.sh` creates with Python 3.11 (or 3.10; through `uv` when neither
+is installed). MIDI can never cost you the stems: if it is turned off, not
+installed, or fails, the job finishes as usual and `info.json` records why
+under `midi.reason`.
+
+To add MIDI to folders separated earlier:
+
+```bash
+# every folder in output_dir
+python3 native-host/centrifugue_host.py midi
+
+# specific folders, or a preview of what would be written
+python3 native-host/centrifugue_host.py midi ~/Music/Ableton/Centrifugue/foo
+python3 native-host/centrifugue_host.py midi --dry-run
+```
+
+A stem that already has a `.mid` is left alone, so this fills in what is
+missing; `--force` transcribes everything again. The tempo comes from the
+folder's `info.json`, so run `analyze` first on a folder that has never
+been analysed.
 
 ## `info.json` reference
 
@@ -282,6 +363,18 @@ Keys are always present; unavailable values are `null` rather than omitted.
 | `analysis.key_sources` | string[] | Stems the key was read from. |
 | `analysis.live_set` | string\|null | Generated `.als` filename. |
 | `analysis.live_clips` | array\|null | Generated `.alc` filenames, one per stem. |
+| `midi` | object | Always present for stem jobs, with every key below. |
+| `midi.enabled` | bool | The `midi.enabled` setting when the job ran. |
+| `midi.reason` | string\|null | Why no file was written (`disabled in config`, the venv is missing, the worker's error). `null` when at least one was. |
+| `midi.backend` | string\|null | `basic-pitch`; `null` when disabled. |
+| `midi.basic_pitch` | string\|null | Installed Basic Pitch version. |
+| `midi.tempo_used` | float\|null | Tempo written into the files. |
+| `midi.tempo_source` | string\|null | `analysis` (the detected BPM) or `default` (120, nothing detected). |
+| `midi.files[].stem` | string | Stem the file was transcribed from. |
+| `midi.files[].filename` | string | The `.mid`, beside the stem. |
+| `midi.files[].note_count` | int | Notes in the file. |
+| `midi.files[].params` | object | The full set of Basic Pitch settings used. |
+| `midi.failed[]` | object[] | `stem` and `error` for each stem that could not be transcribed. |
 
 ## Features
 
@@ -298,6 +391,8 @@ Keys are always present; unavailable values are `null` rather than omitted.
   - **Detailed** (~4 min) - Higher quality separation (fine-tuned htdemucs_ft)
   - **Ultra** (~6 min) - Best quality: RoFormer vocal separation +
     Demucs instrument split, lossless FLAC output
+- **MIDI for Each Stem** - Bass, vocals and the other pitched stems are
+  transcribed to `.mid` files that line up with the audio in Ableton Live
 - **Floating Button** - Access directly from YouTube without opening the extension
 - **Background Processing** - Continue browsing while stems are extracted
 - **Real-time Progress** - See actual Demucs progress, not just estimates
@@ -390,10 +485,13 @@ centrifugue/
 │   ├── centrifugue_config.py  # User config (~/.centrifugue/config.json)
 │   ├── centrifugue_naming.py  # Slug, collision, atomic publish
 │   ├── centrifugue_info.py    # info.json builder
+│   ├── centrifugue_midi.py    # Per-stem MIDI: settings, planning, info block
+│   ├── centrifugue_midi_worker.py # Runs Basic Pitch (under venv-basicpitch)
 │   ├── centrifugue_cookies.py # Finds a signed-in browser profile for yt-dlp
 │   └── centrifugue_queue.py   # Job queue, scheduler, pause/resume
 ├── tests/                  # pytest suite for the host modules
 ├── venv-demucs/            # Python venv (created by install.sh)
+├── venv-basicpitch/        # Python 3.11 venv for Basic Pitch (install.sh)
 ├── build-xpi.sh            # Packages extension-firefox/ into an .xpi
 └── install.sh              # Installation script
 ```
@@ -427,6 +525,13 @@ Ultra's stems are FLAC. MP3s in an Ultra folder mean the job fell back to
 Detailed. Re-run `./install.sh`: it brings the Python environment up to
 date, which is what fixes it after a Homebrew upgrade (Demucs before 4.1
 could not write FLAC once Homebrew moved to FFmpeg 9).
+
+### No `.mid` files in the folder
+Open the folder's `info.json` and read `midi.reason`. "venv-basicpitch is
+not installed" means `install.sh` could not set Basic Pitch up: it needs
+Python 3.11 or 3.10 (`brew install python@3.11`) or `uv`; re-run
+`./install.sh` afterwards. Then add MIDI to the folders you already have
+with `python3 native-host/centrifugue_host.py midi`.
 
 ### Slow processing
 - Use the "Fast" quality preset for quicker results
@@ -487,3 +592,4 @@ MIT License
 - [Demucs](https://github.com/facebookresearch/demucs) by Meta Research
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) for video downloading
 - [FFmpeg](https://ffmpeg.org/) for audio processing
+- [Basic Pitch](https://github.com/spotify/basic-pitch) by Spotify for audio-to-MIDI
