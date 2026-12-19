@@ -15,7 +15,7 @@ centrifugue/
 ├── native-host/            # Native messaging host (Python)
 │   └── centrifugue_host.py  # Python backend for stem separation
 ├── venv-demucs/            # Python venv (created by install.sh)
-├── venv-basicpitch/        # Python 3.11 venv for Basic Pitch (created by install.sh)
+├── venv-basicpitch/        # Python 3.11 venv for Basic Pitch and PyGuitarPro (created by install.sh)
 ├── specs/                  # Feature specifications (speckit workflow)
 ├── .claude/                # Claude Code configuration
 │   ├── rules.md            # Git commit rules
@@ -110,6 +110,8 @@ Follow the project principles defined in `.specify/memory/constitution.md`:
 | `native-host/centrifugue_postprocess.py` | Post-separation pipeline: rename, tag, write sidecars |
 | `native-host/centrifugue_midi.py` | Per-stem MIDI: config sanitising, per-stem Basic Pitch settings, the `midi` block of `info.json` |
 | `native-host/centrifugue_midi_worker.py` | Runs Basic Pitch on a folder's stems. Runs under `venv-basicpitch`, never the host or the Demucs venv |
+| `native-host/centrifugue_tab.py` | Guitar Pro tabs: tunings, quantiser, fingering search, bend reader, the `tab` block of `info.json`. No dependencies, so the tests run it anywhere |
+| `native-host/centrifugue_tab_worker.py` | Writes the `.gp5` files with PyGuitarPro. Runs under `venv-basicpitch` |
 | `extension-firefox/background.js` | Progress polling, native messaging bridge |
 | `extension-firefox/content.js` | YouTube floating UI, status display |
 | `extension-firefox/popup/popup.html` | Extension popup interface |
@@ -134,6 +136,10 @@ The extension communicates with a Python native messaging host:
 
 ### Testing
 
+`pytest` runs the host modules' suite and needs no venv. The `.gp5`
+round-trip tests in `tests/test_tab_worker.py` are skipped unless
+PyGuitarPro is importable: `uvx --with pyguitarpro==0.11 pytest` runs them.
+
 Manual testing workflow:
 1. Run `./install.sh` to set up the environment
 2. Load extension in Firefox via `about:debugging`
@@ -144,6 +150,7 @@ Manual testing workflow:
 
 - **"Demucs not found"**: Run `./install.sh` to create venv
 - **No `.mid` files**: read `midi.reason` in the folder's `info.json`; `venv-basicpitch` needs Python 3.11 or 3.10
+- **No `.gp5` files**: read `tab.reason` in the folder's `info.json`; PyGuitarPro lives in `venv-basicpitch`
 - **Native messaging fails**: Check `~/Library/Application Support/Mozilla/NativeMessagingHosts/`
 - **Job interrupted**: Ensure worker subprocess is properly detached
 
