@@ -296,7 +296,7 @@ Keys are always present; unavailable values are `null` rather than omitted.
 - **Quality Presets**:
   - **Fast** (~2 min) - Quick processing (htdemucs)
   - **Detailed** (~4 min) - Higher quality separation (fine-tuned htdemucs_ft)
-  - **Ultra** (~10 min) - Best quality: RoFormer vocal separation +
+  - **Ultra** (~6 min) - Best quality: RoFormer vocal separation +
     Demucs instrument split, lossless FLAC output
 - **Floating Button** - Access directly from YouTube without opening the extension
 - **Background Processing** - Continue browsing while stems are extracted

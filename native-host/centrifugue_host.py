@@ -75,7 +75,7 @@ QUALITY_PRESETS = {
         'shifts': 0,
         'overlap': 0.5,
         'cpu_limit': 500,
-        'time_multiplier': 2.5,
+        'time_multiplier': 1.5,
         'description': 'Hybrid RoFormer + Demucs, best quality'
     }
 }
@@ -854,7 +854,7 @@ def run_stem_separation_background(job_id, url, quality, genre, title):
             multiplier = genre_mode.get('time_multiplier', preset['time_multiplier'])
             estimated_seconds = int(audio_duration * multiplier) + 30
         else:
-            estimated_seconds = {'fast': 90, 'balanced': 240, 'ultra': 600}.get(quality, 120)
+            estimated_seconds = {'fast': 90, 'balanced': 240, 'ultra': 360}.get(quality, 120)
 
         write_progress('processing', 'Separating stems with AI...', percent=10,
                       estimated_seconds=estimated_seconds, job_id=job_id, video_title=title,

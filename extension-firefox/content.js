@@ -480,7 +480,7 @@ function createMenu() {
           </div>
           <div class="centrifugue-option centrifugue-quality-option" data-quality="ultra">
             <div class="centrifugue-option-label">Ultra</div>
-            <div class="centrifugue-option-desc">~10 min</div>
+            <div class="centrifugue-option-desc">~6 min</div>
           </div>
         </div>
 
