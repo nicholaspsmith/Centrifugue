@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import centrifugue_config as config
 import centrifugue_midi as midi
 import centrifugue_tab as tab
 import centrifugue_tab_worker as tab_worker
@@ -68,6 +69,10 @@ def _ticks(beat):
 def test_settings_default_when_the_block_is_missing_or_wrong():
     for broken in (None, {}, {"tab": "nope"}, {"tab": []}):
         assert tab.tab_settings(broken) == tab.DEFAULT_SETTINGS
+
+
+def test_the_shipped_config_carries_the_tab_defaults():
+    assert config.DEFAULT_CONFIG["tab"] == tab.DEFAULT_SETTINGS
 
 
 def test_settings_fall_back_per_field():
