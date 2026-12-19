@@ -287,9 +287,47 @@ async function loadSettings() {
     const response = await browser.runtime.sendMessage({ action: "get_config" });
     if (response && response.success) {
       document.getElementById("outputDir").value = response.config.output_dir;
+      vocalBends = vocalBendsFrom(response.config);
+      showVocalMidi(vocalBends);
     }
   } catch (error) {
     // Settings are non-critical: a failure here must not block downloads.
+  }
+}
+
+// Whether the vocal .mid bends every note (one track per pitch) or is a
+// single track. Stored in the host's config, so it holds for every job
+// from either the popup or the button on the page.
+let vocalBends = true;
+
+/** The host bends every vocal note unless the config says exactly `false`. */
+function vocalBendsFrom(config) {
+  return config?.midi?.params?.vocals?.multiple_pitch_bends !== false;
+}
+
+function showVocalMidi(bendEveryNote) {
+  document.querySelectorAll(".vocal-midi-option").forEach(option => {
+    option.classList.toggle(
+      "selected", (option.dataset.bends === "true") === bendEveryNote);
+  });
+}
+
+async function chooseVocalMidi(bendEveryNote) {
+  const status = document.getElementById("vocalMidiStatus");
+  showVocalMidi(bendEveryNote);
+  try {
+    const response = await browser.runtime.sendMessage({
+      action: "set_config",
+      config: { midi: { params: { vocals: { multiple_pitch_bends: bendEveryNote } } } }
+    });
+    if (!response || !response.success) {
+      throw new Error(response ? response.error : "no response");
+    }
+    vocalBends = bendEveryNote;
+    status.textContent = "Saved. Used from the next job on.";
+  } catch (error) {
+    showVocalMidi(vocalBends);
+    status.textContent = `Error: ${error.message}`;
   }
 }
 
@@ -420,6 +458,9 @@ document.getElementById("downloadMp3Btn").addEventListener("click", downloadMP3)
 document.getElementById("downloadStemsBtn").addEventListener("click", downloadStems);
 document.getElementById("cancelBtn").addEventListener("click", cancelJob);
 document.getElementById("browseBtn").addEventListener("click", browseForFolder);
+document.querySelectorAll(".vocal-midi-option").forEach(option => {
+  option.addEventListener("click", () => chooseVocalMidi(option.dataset.bends === "true"));
+});
 
 loadSettings();
 refreshQueue();
