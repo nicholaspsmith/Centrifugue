@@ -74,35 +74,32 @@ echo
 echo "Setting up Demucs AI environment..."
 if [ -d "$VENV_DIR" ] && [ -f "$VENV_DIR/bin/python" ]; then
     echo "  Virtual environment already exists"
-
-    # Check if demucs is installed
-    if "$VENV_DIR/bin/python" -c "import demucs" 2>/dev/null; then
-        echo "  [OK] Demucs is installed"
-    else
-        echo "  Installing Demucs..."
-        "$VENV_DIR/bin/pip" install --upgrade demucs
-    fi
 else
     echo "  Creating virtual environment..."
     python3 -m venv "$VENV_DIR"
 
     echo "  Upgrading pip..."
     "$VENV_DIR/bin/pip" install --upgrade pip
-
-    echo "  Installing Demucs (this may take a few minutes)..."
-    "$VENV_DIR/bin/pip" install demucs
-
-    echo "  [OK] Demucs installed successfully"
 fi
 
+# Demucs 4.1 writes FLAC through the ffmpeg command. Earlier releases went
+# through torchaudio and torchcodec, which load FFmpeg's shared libraries
+# and only know versions 4-8: once Homebrew moved to FFmpeg 9 the Ultra
+# preset's FLAC stage wrote nothing and every job fell back to Detailed.
+# Installed unconditionally so an existing venv is brought up to date.
+echo "  Installing Demucs (this may take a few minutes the first time)..."
+"$VENV_DIR/bin/pip" install --quiet "demucs>=4.1.0"
+echo "  [OK] Demucs installed"
+
 # Install audio-separator for BS-RoFormer (Ultra preset).
-# torch/torchaudio/torchvision stay pinned as a matched set: audio-separator
-# resolves torch on its own and can pull a build torchaudio doesn't match.
-# torchcodec (pinned to the torch 2.13-compatible release) is required by
-# torchaudio.save, which demucs uses for FLAC output in the Ultra preset.
+# torch and torchvision stay pinned as a matched pair: audio-separator
+# resolves torch on its own and can pull a build torchvision doesn't match.
 echo "  Installing audio-separator (BS-RoFormer support)..."
+# Leftovers from Demucs 4.0 that nothing imports any more. In an older venv
+# they stay pinned to the torch they came with and would fight the upgrade.
+"$VENV_DIR/bin/pip" uninstall --quiet --yes torchaudio torchcodec openunmix 2>/dev/null || true
 "$VENV_DIR/bin/pip" install --quiet "audio-separator[cpu]" \
-    "torch==2.13.0" "torchaudio==2.11.0" "torchvision==0.28.*" "torchcodec==0.15.*"
+    "torch==2.13.0" "torchvision==0.28.*"
 echo "  [OK] audio-separator installed"
 
 # librosa powers key/BPM detection. It already arrives as an audio-separator
