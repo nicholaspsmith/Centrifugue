@@ -22,6 +22,12 @@
 - [x] T12 Note positions against the stem's `.alc` warp, start to end of a track
 - [ ] T13 Drop an `.alc` and its `.mid` into Live at another tempo (Nick)
 
+## Vocal MIDI setting
+
+- [x] T17 Tests: saving the choice keeps the rest of the `midi` block
+- [x] T18 Popup Settings, both extensions: **Vocal MIDI**, saved through `set_config`
+- [x] T19 Saved choice changes the vocal `.mid` on the next `midi --force`
+
 ## Documentation
 
 - [x] T14 README: MIDI section, config, `info.json`, troubleshooting

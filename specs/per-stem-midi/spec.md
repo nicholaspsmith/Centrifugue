@@ -50,6 +50,14 @@ even when listed.
 | `vocals` | `multiple_pitch_bends` on, so each note keeps its own bend curve. Basic Pitch then writes one track per pitch (18 on the test vocal); off gives one track, and overlapping notes lose their bends (42% there) |
 | others | none |
 
+The vocal layout is the one setting with a control in the extension: the
+popup's Settings has **Vocal MIDI**, with **Bend every note** (the default)
+and **Single track**. It shows what the config holds and saves the choice
+as `midi.params.vocals.multiple_pitch_bends` through the existing
+`set_config` message, so it applies to every later job and backfill, from
+the popup or the button on the page. A job that is already running keeps
+the setting it started with.
+
 Every run passes the full parameter set explicitly, so a Basic Pitch
 upgrade cannot silently change results and `info.json` records exactly
 what produced each file.

@@ -96,7 +96,23 @@ Basic Pitch write one MIDI track per pitch: 18 tracks for the test
 vocal. That is how it keeps bends on overlapping notes apart, but it is
 awkward to drop on one instrument in Live. Set to false, the file is a
 single track and 58% of notes still carry a bend. The default follows
-the brief; the README says how to switch.
+the brief, and the popup's Settings offers the other layout (Nick's call,
+2026-12-19: let the user choose).
+
+The control writes the config key that already existed, so the host needed
+no new code: `save_config` deep-merges, which three tests in
+`test_config.py` now pin (the rest of the block survives, other vocal
+settings survive, a broken block is replaced). It is a setting, not a
+per-job option like Genre Mode, because it describes how the user works
+in their DAW, not the song; that also keeps it out of the queue's job
+records.
+
+Checked through the host in an isolated home: `set_config` with single
+track, then `midi --force` on a copied folder, gave a vocal file with one
+note track; set back, 18. Both runs had 514 notes, and `info.json` recorded
+the setting each time. The popup was exercised in a browser against a
+stubbed extension API: it shows the stored choice, sends the message on a
+click, and returns to the stored choice when the save fails.
 
 ## Not done
 

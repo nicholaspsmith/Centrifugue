@@ -255,16 +255,25 @@ they will not follow a warped clip. `info.json` says which happened
 It is a transcription, not a score: expect ghost notes on dense material.
 Pitch bends are written for a bend range of 2 semitones.
 
-The vocal file keeps a bend curve for every note (`multiple_pitch_bends`).
-MIDI has one bend per channel, so Basic Pitch writes such a file as one
-track per pitch: 18 of them on the vocal this was measured on. For a
-single track, set `"vocals": { "multiple_pitch_bends": false }`; notes that
-overlap then lose their bends (about 4 in 10 on that vocal).
+The vocal file comes in two layouts. Choose one in the extension popup under
+**Settings → Vocal MIDI**:
+
+- **Bend every note** (the default) keeps a bend curve for every note. MIDI
+  has one bend per channel, so Basic Pitch writes such a file as one track
+  per pitch: 18 of them on the vocal this was measured on.
+- **Single track** writes one track, which is easier to put on one
+  instrument. Notes that overlap lose their bends (about 4 in 10 on that
+  vocal).
+
+The choice is saved as `midi.params.vocals.multiple_pitch_bends` in
+`~/.centrifugue/config.json` and is used from the next job on, whichever
+button starts it. To redo a folder separated earlier, run the `midi`
+command below with `--force`.
 
 | Stem | Settings that differ from Basic Pitch's defaults |
 |------|--------------------------------------------------|
 | `bass` | `maximum_frequency` 400 Hz, `minimum_note_length` 180 ms, `melodia_trick` on |
-| `vocals` | `multiple_pitch_bends` on (one track per pitch) |
+| `vocals` | `multiple_pitch_bends` on (one track per pitch), unless Single track is chosen |
 | `other`, `guitar`, `piano` | none |
 
 Override any of them per stem in `~/.centrifugue/config.json`:
