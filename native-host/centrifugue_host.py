@@ -30,7 +30,8 @@ from centrifugue_naming import slugify, resolve_output_folder, publish_folder
 from centrifugue_info import build_info, probe_environment
 import centrifugue_postprocess as postprocess
 from centrifugue_cookies import resolve_cookie_spec, find_profiles, score_profile
-from centrifugue_separator import (VOCAL_MODELS, VOCAL_OVERLAP, vocal_split,
+from centrifugue_separator import (VOCAL_MODELS, VOCAL_OVERLAP, SIX_STEM_MODEL,
+                                   SIX_STEMS, vocal_split, six_stem_split,
                                    first_working)
 import centrifugue_queue as jobq
 
@@ -45,8 +46,8 @@ PROJECT_ROOT = SCRIPT_DIR.parent
 DEMUCS_VENV = PROJECT_ROOT / 'venv-demucs'
 DEMUCS_PYTHON = DEMUCS_VENV / 'bin' / 'python'
 
-# audio-separator runs the RoFormer checkpoints for Ultra's vocal stage.
-# Which checkpoints is decided in centrifugue_separator.
+# audio-separator runs the RoFormer checkpoints: Ultra's vocal stage and
+# 6 Stems. Which checkpoints is decided in centrifugue_separator.
 SEPARATOR_BIN = DEMUCS_VENV / 'bin' / 'audio-separator'
 MODEL_CACHE_DIR = PROJECT_ROOT / '.cache' / 'audio-separator-models'
 
@@ -93,6 +94,14 @@ GENRE_MODES = {
     'rock': {
         'stems': ['vocals', 'drums', 'bass'],
         'description': 'Vocals, Drums, Bass'
+    },
+    # Runs its own one-pass checkpoint whatever the quality preset says;
+    # the preset only decides what happens if that checkpoint is unavailable
+    'sixstem': {
+        'stems': list(SIX_STEMS),
+        'engine': 'six_stem',
+        'time_multiplier': 1.0,
+        'description': 'Vocals, Drums, Bass, Guitar, Piano, Other'
     }
 }
 
@@ -659,6 +668,13 @@ def run_roformer_stage(audio_file, output_dir, progress_cb, model):
     return vocal_split(outputs) if outputs else None
 
 
+def run_six_stem_stage(audio_file, output_dir, progress_cb):
+    """Split the mix six ways in one pass; {stem: path} or None on failure."""
+    outputs = run_separator_model(audio_file, output_dir, progress_cb,
+                                  SIX_STEM_MODEL)
+    return six_stem_split(outputs) if outputs else None
+
+
 def analyse_stem_folder(folder, config, ffmpeg=None, ffprobe=None,
                        final_folder=None, log=log_debug):
     """Detect key/BPM for a folder of stems and deliver the result.
@@ -835,7 +851,8 @@ def run_stem_separation_background(job_id, url, quality, genre, title):
         audio_duration = get_audio_duration(audio_file)
         duration_seconds = audio_duration
         if audio_duration:
-            estimated_seconds = int(audio_duration * preset['time_multiplier']) + 30
+            multiplier = genre_mode.get('time_multiplier', preset['time_multiplier'])
+            estimated_seconds = int(audio_duration * multiplier) + 30
         else:
             estimated_seconds = {'fast': 90, 'balanced': 240, 'ultra': 600}.get(quality, 120)
 
@@ -858,7 +875,35 @@ def run_stem_separation_background(job_id, url, quality, genre, title):
 
         stem_files = None
 
-        if preset.get('engine') == 'hybrid':
+        if genre_mode.get('engine') == 'six_stem':
+            if not (MODEL_CACHE_DIR / SIX_STEM_MODEL['name']).exists():
+                write_progress('processing', 'Downloading AI model (one-time)...',
+                              percent=10, estimated_seconds=estimated_seconds,
+                              job_id=job_id, video_title=title,
+                              action='download_stems', quality=quality, genre=genre)
+
+            def six_stem_progress(pct):
+                overall = 10 + int(pct / 100 * 80)
+                write_progress('processing', f'Separating six stems... {pct}%',
+                              percent=overall, estimated_seconds=estimated_seconds,
+                              job_id=job_id, video_title=title,
+                              action='download_stems', quality=quality, genre=genre)
+
+            stem_files = run_six_stem_stage(audio_file, temp_path / 'sixstem',
+                                            six_stem_progress)
+            if stem_files is not None:
+                models_used.append({'stage': 'all', 'kind': SIX_STEM_MODEL['kind'],
+                                    'name': SIX_STEM_MODEL['name']})
+            else:
+                # Four honest stems from the chosen preset beat no stems
+                log_debug(f"six-stem checkpoint failed: {SIX_STEM_MODEL['name']}")
+                write_progress('processing',
+                              '6 Stems unavailable, separating 4 stems...',
+                              percent=10, estimated_seconds=estimated_seconds,
+                              job_id=job_id, video_title=title,
+                              action='download_stems', quality=quality, genre=genre)
+
+        if stem_files is None and preset.get('engine') == 'hybrid':
             roformer_out = temp_path / 'roformer'
             stage1_hi = 90 if genre == 'hiphop' else 55
 

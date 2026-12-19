@@ -36,9 +36,16 @@ KEY_STEM_ORDER = ("bass", "other", "instrumental", "beat")
 # alone, not worth mixing in alongside a stem that carries real harmony.
 KEY_STEM_FALLBACK = ("vocals",)
 
+# A six-stem split carves these out of what a four-stem split calls `other`.
+# They go to the key detector on top of the usual pair, so it hears the same
+# harmony either way; a stem the song does not use is near silence and adds
+# nothing to the sum.
+KEY_STEM_EXTRAS = ("guitar", "piano")
+
 # Track order in the generated Live Set. The first track becomes the song
 # tempo master, so a rhythmic stem must come first.
-TRACK_ORDER = ("drums", "beat", "bass", "other", "instrumental", "vocals")
+TRACK_ORDER = ("drums", "beat", "bass", "guitar", "piano", "other",
+               "instrumental", "vocals")
 
 
 def find_stems(folder):
@@ -72,7 +79,9 @@ def pick_sources(stems):
     if not key_sources and stems:
         key_sources = [next(iter(stems.values()))]
     # Two stems is the useful maximum: a third adds load time, not accuracy.
-    return bpm_source, key_sources[:2]
+    key_sources = key_sources[:2]
+    key_sources += [stems[name] for name in KEY_STEM_EXTRAS if name in stems]
+    return bpm_source, key_sources
 
 
 def run_analysis(venv_python, bpm_source, key_sources, tempo_range=None,

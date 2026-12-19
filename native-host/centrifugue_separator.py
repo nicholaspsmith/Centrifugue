@@ -26,6 +26,12 @@ VOCAL_MODELS = (
     {"name": "model_bs_roformer_ep_317_sdr_12.9755.ckpt", "kind": "bs-roformer"},
 )
 
+# One checkpoint that splits the mix six ways in a single pass, behind the
+# "6 Stems" genre mode. BS-RoFormer SW, as packaged for audio-separator by
+# jarredou. No licence is declared for the weights.
+SIX_STEM_MODEL = {"name": "BS-Roformer-SW.ckpt", "kind": "bs-roformer"}
+SIX_STEMS = ("vocals", "drums", "bass", "guitar", "piano", "other")
+
 # Overlapping prediction windows per checkpoint run. audio-separator 0.49
 # started honouring each model's own `num_overlap`; the Viperx config asks
 # for 4, which more than triples the stage against what Ultra used to cost,
@@ -57,6 +63,14 @@ def vocal_split(paths):
     rest = found.get("instrumental") or found.get("other")
     if vocals and rest:
         return vocals, rest
+    return None
+
+
+def six_stem_split(paths):
+    """{stem: path} from a six-stem run, or None unless all six are there."""
+    found = labelled_outputs(paths)
+    if all(name in found for name in SIX_STEMS):
+        return {name: found[name] for name in SIX_STEMS}
     return None
 
 

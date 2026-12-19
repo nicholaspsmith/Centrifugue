@@ -76,3 +76,21 @@ def test_first_working_runs_candidates_in_order_until_one_succeeds():
 def test_first_working_returns_none_when_every_candidate_fails():
     models = [{"name": "a"}, {"name": "b"}]
     assert sep.first_working(models, lambda model: None) == (None, None)
+
+
+def _six(*labels):
+    return [Path(f"audio_({label})_BS-Roformer-SW.flac") for label in labels]
+
+
+def test_six_stem_split_maps_every_stem():
+    paths = _six("bass", "drums", "other", "vocals", "guitar", "piano")
+    found = sep.six_stem_split(paths)
+    assert set(found) == set(sep.SIX_STEMS)
+    assert found["guitar"].name == "audio_(guitar)_BS-Roformer-SW.flac"
+
+
+def test_six_stem_split_needs_all_six():
+    # A partial result is a failed run: better four honest stems from the
+    # fallback than six with a hole in them.
+    assert sep.six_stem_split(_six("bass", "drums", "other", "vocals", "guitar")) is None
+    assert sep.six_stem_split([]) is None

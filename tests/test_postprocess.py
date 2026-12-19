@@ -66,6 +66,22 @@ def test_ordered_stems_puts_a_rhythmic_stem_first():
     assert order[0] == "drums"
 
 
+def test_pick_sources_adds_guitar_and_piano_to_the_key_inputs():
+    # A six-stem split carves guitar and piano out of `other`; without them
+    # the key detector would hear bass plus whatever is left over.
+    stems = {"vocals": "v", "drums": "d", "bass": "b", "guitar": "g",
+             "piano": "p", "other": "o"}
+    bpm_source, key_sources = postprocess.pick_sources(stems)
+    assert bpm_source == "d"
+    assert key_sources == ["b", "o", "g", "p"]
+
+
+def test_ordered_stems_places_guitar_and_piano_before_other():
+    order = [n for n, _ in postprocess.ordered_stems(
+        {"vocals": 1, "other": 2, "piano": 3, "guitar": 4, "bass": 5, "drums": 6})]
+    assert order == ["drums", "bass", "guitar", "piano", "other", "vocals"]
+
+
 def test_ordered_stems_keeps_unknown_stems(tmp_path):
     order = [n for n, _ in postprocess.ordered_stems({"vocals": 1, "strings": 2})]
     assert sorted(order) == ["strings", "vocals"]
