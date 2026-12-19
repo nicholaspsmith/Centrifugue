@@ -289,6 +289,8 @@ async function loadSettings() {
       document.getElementById("outputDir").value = response.config.output_dir;
       vocalBends = vocalBendsFrom(response.config);
       showVocalMidi(vocalBends);
+      tabTunings = tabTuningsFrom(response.config);
+      showTabTunings(tabTunings);
     }
   } catch (error) {
     // Settings are non-critical: a failure here must not block downloads.
@@ -327,6 +329,49 @@ async function chooseVocalMidi(bendEveryNote) {
     status.textContent = "Saved. Used from the next job on.";
   } catch (error) {
     showVocalMidi(vocalBends);
+    status.textContent = `Error: ${error.message}`;
+  }
+}
+
+// The tunings Guitar Pro tabs are written in, keyed by the host's config
+// names. Stored in the host's config like the vocal setting.
+let tabTunings = { guitar_tuning: "standard", bass_tuning: "standard" };
+
+function tabTuningSelects() {
+  return [...document.querySelectorAll(".tab-tunings select")];
+}
+
+/** A tuning the host would not accept reads as standard, as it does there. */
+function tabTuningsFrom(config) {
+  const tunings = {};
+  for (const select of tabTuningSelects()) {
+    const stored = config?.tab?.[select.dataset.setting];
+    const known = [...select.options].some(option => option.value === stored);
+    tunings[select.dataset.setting] = known ? stored : "standard";
+  }
+  return tunings;
+}
+
+function showTabTunings(tunings) {
+  for (const select of tabTuningSelects()) {
+    select.value = tunings[select.dataset.setting];
+  }
+}
+
+async function chooseTabTuning(setting, tuning) {
+  const status = document.getElementById("tabTuningStatus");
+  try {
+    const response = await chrome.runtime.sendMessage({
+      action: "set_config",
+      config: { tab: { [setting]: tuning } }
+    });
+    if (!response || !response.success) {
+      throw new Error(response ? response.error : "no response");
+    }
+    tabTunings[setting] = tuning;
+    status.textContent = "Saved. Used from the next job on.";
+  } catch (error) {
+    showTabTunings(tabTunings);
     status.textContent = `Error: ${error.message}`;
   }
 }
@@ -460,6 +505,9 @@ document.getElementById("cancelBtn").addEventListener("click", cancelJob);
 document.getElementById("browseBtn").addEventListener("click", browseForFolder);
 document.querySelectorAll(".vocal-midi-option").forEach(option => {
   option.addEventListener("click", () => chooseVocalMidi(option.dataset.bends === "true"));
+});
+tabTuningSelects().forEach(select => {
+  select.addEventListener("change", () => chooseTabTuning(select.dataset.setting, select.value));
 });
 
 loadSettings();
