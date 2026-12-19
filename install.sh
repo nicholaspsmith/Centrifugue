@@ -9,6 +9,7 @@ NATIVE_HOST_DIR="$SCRIPT_DIR/native-host"
 HOST_SCRIPT="$NATIVE_HOST_DIR/centrifugue_host.py"
 MANIFEST_FILE="$NATIVE_HOST_DIR/com.centrifugue.stemextractor.json"
 VENV_DIR="$SCRIPT_DIR/venv-demucs"
+MIDI_VENV_DIR="$SCRIPT_DIR/venv-basicpitch"
 
 # Native messaging hosts directories
 FIREFOX_NATIVE_DIR="$HOME/Library/Application Support/Mozilla/NativeMessagingHosts"
@@ -128,6 +129,47 @@ else
         -m "$VOCAL_MODEL" \
         --model_file_dir "$MODEL_CACHE_DIR" \
         || echo "  [WARN] Model pre-download failed (offline?) - it will download on first Ultra run"
+fi
+
+echo
+
+# Basic Pitch turns each pitched stem into MIDI. It gets a venv of its own:
+# its pins fight the ones Demucs and audio-separator need. Python 3.11 or
+# 3.10 is required -- on those it installs CoreML only, while anything newer
+# makes it ask for a TensorFlow build that does not exist for macOS.
+# Optional: when this fails, stems are still separated, just without MIDI.
+echo "Setting up Basic Pitch (per-stem MIDI)..."
+install_basic_pitch() {
+    if [ ! -x "$MIDI_VENV_DIR/bin/python" ]; then
+        local python=""
+        for candidate in python3.11 python3.10; do
+            if command -v "$candidate" &> /dev/null; then
+                python="$candidate"
+                break
+            fi
+        done
+        if [ -n "$python" ]; then
+            echo "  Creating virtual environment ($python)..."
+            "$python" -m venv "$MIDI_VENV_DIR" || return 1
+        elif command -v uv &> /dev/null; then
+            echo "  Creating virtual environment (Python 3.11 via uv)..."
+            uv venv --quiet --seed --python 3.11 "$MIDI_VENV_DIR" || return 1
+        else
+            echo "  [WARN] Python 3.11 or 3.10 not found. Install one, then re-run:"
+            echo "         brew install python@3.11"
+            return 1
+        fi
+    fi
+    # setuptools 81 dropped pkg_resources, which Basic Pitch's resampy imports
+    "$MIDI_VENV_DIR/bin/python" -m pip install --quiet \
+        "basic-pitch==0.4.0" "setuptools<81" || return 1
+    "$MIDI_VENV_DIR/bin/python" -c "import basic_pitch.inference" \
+        > /dev/null 2>&1 || return 1
+}
+if install_basic_pitch; then
+    echo "  [OK] Basic Pitch installed"
+else
+    echo "  [WARN] Basic Pitch is not available - stems will be saved without MIDI"
 fi
 
 echo
