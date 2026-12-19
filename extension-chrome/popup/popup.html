@@ -183,7 +183,7 @@
       color: #666;
       user-select: none;
     }
-    #settings label {
+    #settings label, .setting-name {
       display: block;
       margin: 10px 0 4px;
       color: #666;
@@ -225,7 +225,38 @@
       color: #999;
       line-height: 1.4;
     }
-    #settingsStatus {
+    .vocal-midi-options {
+      display: flex;
+      gap: 8px;
+    }
+    .vocal-midi-option {
+      flex: 1;
+      padding: 6px;
+      border: 2px solid #e0e0e0;
+      border-radius: 6px;
+      background: white;
+      cursor: pointer;
+      text-align: center;
+      transition: all 0.2s;
+    }
+    .vocal-midi-option:hover {
+      border-color: #3f51b5;
+    }
+    .vocal-midi-option.selected {
+      border-color: #3f51b5;
+      background: #e8eaf6;
+    }
+    .vocal-midi-option .label {
+      font-weight: 600;
+      font-size: 12px;
+      color: #333;
+    }
+    .vocal-midi-option .desc {
+      font-size: 10px;
+      color: #888;
+      margin-top: 2px;
+    }
+    #settingsStatus, #vocalMidiStatus {
       margin-top: 6px;
       font-size: 11px;
       color: #888;
@@ -303,6 +334,22 @@
     <div class="settings-note">
       This popup closes while the folder chooser is open. Your choice is saved
       automatically and confirmed by a notification.
+    </div>
+    <div class="setting-name">Vocal MIDI</div>
+    <div class="vocal-midi-options">
+      <div class="vocal-midi-option selected" data-bends="true">
+        <div class="label">Bend every note</div>
+        <div class="desc">One track per pitch</div>
+      </div>
+      <div class="vocal-midi-option" data-bends="false">
+        <div class="label">Single track</div>
+        <div class="desc">Fewer pitch bends</div>
+      </div>
+    </div>
+    <div id="vocalMidiStatus"></div>
+    <div class="settings-note">
+      Bend every note keeps each note's slide, in a .mid with one track per
+      pitch. Single track is one track; notes that overlap lose their slide.
     </div>
   </details>
   <script src="popup.js"></script>

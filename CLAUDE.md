@@ -15,6 +15,7 @@ centrifugue/
 ├── native-host/            # Native messaging host (Python)
 │   └── centrifugue_host.py  # Python backend for stem separation
 ├── venv-demucs/            # Python venv (created by install.sh)
+├── venv-basicpitch/        # Python 3.11 venv for Basic Pitch (created by install.sh)
 ├── specs/                  # Feature specifications (speckit workflow)
 ├── .claude/                # Claude Code configuration
 │   ├── rules.md            # Git commit rules
@@ -107,6 +108,8 @@ Follow the project principles defined in `.specify/memory/constitution.md`:
 | `native-host/centrifugue_analysis.py` | Key/BPM detection; pure naming helpers. Runs under the Demucs venv |
 | `native-host/centrifugue_ableton.py` | `.als` Live Set + `.alc` Live Clip writers, `.asd` warp-marker reader |
 | `native-host/centrifugue_postprocess.py` | Post-separation pipeline: rename, tag, write sidecars |
+| `native-host/centrifugue_midi.py` | Per-stem MIDI: config sanitising, per-stem Basic Pitch settings, the `midi` block of `info.json` |
+| `native-host/centrifugue_midi_worker.py` | Runs Basic Pitch on a folder's stems. Runs under `venv-basicpitch`, never the host or the Demucs venv |
 | `extension-firefox/background.js` | Progress polling, native messaging bridge |
 | `extension-firefox/content.js` | YouTube floating UI, status display |
 | `extension-firefox/popup/popup.html` | Extension popup interface |
@@ -140,6 +143,7 @@ Manual testing workflow:
 ### Common Issues
 
 - **"Demucs not found"**: Run `./install.sh` to create venv
+- **No `.mid` files**: read `midi.reason` in the folder's `info.json`; `venv-basicpitch` needs Python 3.11 or 3.10
 - **Native messaging fails**: Check `~/Library/Application Support/Mozilla/NativeMessagingHosts/`
 - **Job interrupted**: Ensure worker subprocess is properly detached
 

@@ -1,5 +1,6 @@
-# Virtual environment
+# Virtual environments
 venv-demucs/
+venv-basicpitch/
 
 # Python
 __pycache__/

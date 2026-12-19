@@ -145,11 +145,25 @@ def plan_renames(paths, bpm=None, key=None):
     return planned
 
 
-def apply_renames(planned, log=None):
-    """Rename stems, carrying any Live .asd sidecar along with them.
+def _companions(source, target):
+    """(old, new) for each file that is tied to a stem by its name.
 
-    An .asd is bound to its audio file by name. Leaving it behind would
-    orphan Live's existing analysis and leave a stale file in the folder.
+    Live's `.asd` appends to the full filename; a transcribed `.mid`
+    replaces the extension.
+    """
+    return (
+        (source.with_name(source.name + ".asd"),
+         target.with_name(target.name + ".asd")),
+        (source.with_suffix(".mid"), target.with_suffix(".mid")),
+    )
+
+
+def apply_renames(planned, log=None):
+    """Rename stems, carrying each one's `.asd` and `.mid` along with it.
+
+    Both are bound to the audio file by name. Leaving one behind would
+    orphan Live's existing analysis, or leave `bass_120bpm_Cmaj.mid` beside
+    `bass_124bpm_Fmin.flac`.
     """
     renamed = {}
     for source, target in planned.items():
@@ -161,12 +175,12 @@ def apply_renames(planned, log=None):
             continue
         renamed[source] = target
 
-        sidecar = source.with_name(source.name + ".asd")
-        if sidecar.exists():
-            try:
-                os.rename(sidecar, target.with_name(target.name + ".asd"))
-            except OSError:
-                pass
+        for old, new in _companions(source, target):
+            if old.exists() and not new.exists():
+                try:
+                    os.rename(old, new)
+                except OSError:
+                    pass
     return renamed
 
 
@@ -328,8 +342,8 @@ def write_live_clips(folder, stems, bpm, key=None, ffprobe="ffprobe",
     return written
 
 
-def update_info(folder, analysis, extras=None):
-    """Merge an `analysis` block into an existing info.json. Never raises."""
+def set_info_block(folder, key, block):
+    """Replace one top-level block of an existing info.json. Never raises."""
     path = Path(folder) / "info.json"
     try:
         info = json.loads(path.read_text())
@@ -337,7 +351,16 @@ def update_info(folder, analysis, extras=None):
         return False
     if not isinstance(info, dict):
         return False
+    info[key] = block
+    try:
+        path.write_text(json.dumps(info, indent=2) + "\n")
+        return True
+    except OSError:
+        return False
 
+
+def update_info(folder, analysis, extras=None):
+    """Merge an `analysis` block into an existing info.json. Never raises."""
     block = {
         "bpm": analysis.get("bpm"),
         "bpm_confidence": analysis.get("bpm_confidence"),
@@ -347,10 +370,4 @@ def update_info(folder, analysis, extras=None):
         "key_confidence": analysis.get("key_confidence"),
     }
     block.update(extras or {})
-    info["analysis"] = block
-
-    try:
-        path.write_text(json.dumps(info, indent=2) + "\n")
-        return True
-    except OSError:
-        return False
+    return set_info_block(folder, "analysis", block)

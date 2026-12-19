@@ -29,6 +29,7 @@ from centrifugue_config import (load_config, save_config, get_output_dir,
 from centrifugue_naming import slugify, resolve_output_folder, publish_folder
 from centrifugue_info import build_info, probe_environment
 import centrifugue_postprocess as postprocess
+import centrifugue_midi as midi
 from centrifugue_cookies import resolve_cookie_spec, find_profiles, score_profile
 from centrifugue_separator import (VOCAL_MODELS, VOCAL_OVERLAP, SIX_STEM_MODEL,
                                    SIX_STEMS, vocal_split, six_stem_split,
@@ -747,6 +748,22 @@ def analyse_stem_folder(folder, config, ffmpeg=None, ffprobe=None,
     return analysis
 
 
+def transcribe_stem_folder(folder, config, bpm, log=log_debug, only=None):
+    """Write a `.mid` beside each pitched stem; return info.json's `midi` block.
+
+    Never raises and never fails a job: MIDI is a bonus on top of the stems,
+    and the block says why when nothing was written. `only` limits the run
+    to the named stems.
+    """
+    try:
+        return midi.transcribe_stems(
+            postprocess.find_stems(folder), config, bpm,
+            midi.find_python(PROJECT_ROOT), log=log, only=only)
+    except Exception as exc:
+        log(f'midi failed: {exc}')
+        return midi.info_block(True, reason=f'failed: {exc}')
+
+
 def run_stem_separation_background(job_id, url, quality, genre, title):
     """Run stem separation as independent worker process with real-time progress parsing"""
     global active_process
@@ -1074,6 +1091,15 @@ def run_stem_separation_background(job_id, url, quality, genre, title):
                 if entry['filename'] in renamed:
                     entry['filename'] = renamed[entry['filename']]
 
+        # After analysis: the files carry their final names by now, and the
+        # MIDI is written at the tempo that was just detected
+        if midi.will_run(config, midi.find_python(PROJECT_ROOT)):
+            write_progress('finalizing', 'Transcribing MIDI...', percent=97,
+                          job_id=job_id, video_title=title, action='download_stems',
+                          quality=quality, genre=genre)
+        midi_info = transcribe_stem_folder(
+            staging, config, analysis.get('bpm') if analysis else None)
+
         if config.get('write_info_json', True):
             ext = Path(copied_files[0]['filename']).suffix.lstrip('.')
             info = build_info(
@@ -1107,6 +1133,7 @@ def run_stem_separation_background(job_id, url, quality, genre, title):
                     'live_set': analysis.get('live_set'),
                     'live_clips': analysis.get('live_clips'),
                 }
+            info['midi'] = midi_info
             (staging / 'info.json').write_text(json.dumps(info, indent=2) + '\n')
 
         publish_folder(staging, target, overwrite)
@@ -1349,6 +1376,8 @@ def run_analyze_mode(args):
     parser.add_argument('--no-tags', action='store_true')
     parser.add_argument('--no-als', action='store_true')
     parser.add_argument('--no-alc', action='store_true')
+    parser.add_argument('--no-midi', action='store_true',
+                        help='leave existing MIDI files as they are')
     parser.add_argument('--force', action='store_true',
                         help='re-analyse folders that already have results')
     parsed = parser.parse_args(args)
@@ -1419,6 +1448,35 @@ def run_analyze_mode(args):
         })
         analysed += 1
         bpm = analysis.get('bpm')
+
+        # MIDI notes are placed by beat, so files written at the old tempo
+        # no longer line up. Only the files info.json records are redone:
+        # `midi` is the command that adds MIDI, and a `.mid` with no record
+        # may be the user's own.
+        if not parsed.no_midi:
+            try:
+                recorded = json.loads((folder / 'info.json').read_text()).get('midi')
+            except (OSError, ValueError, AttributeError):
+                recorded = None
+            stems = postprocess.find_stems(folder)
+            if midi.follow_renames(recorded, stems):
+                postprocess.set_info_block(folder, 'midi', recorded)
+            stale = midi.stale_stems(recorded, bpm, stems)
+            if stale and midi.will_run(config, midi.find_python(PROJECT_ROOT)):
+                block = transcribe_stem_folder(
+                    folder, config, bpm, only=stale,
+                    log=lambda message: print(f'      {message}'))
+                postprocess.set_info_block(
+                    folder, 'midi', midi.merge_blocks(recorded, block))
+                print(f'      MIDI rewritten at {block["tempo_used"]} BPM: '
+                      + (', '.join(f['stem'] for f in block['files']) or 'none')
+                      + (f' (failed: {", ".join(f["stem"] for f in block["failed"])};'
+                         ' those files are still at the old tempo)'
+                         if block['failed'] else ''))
+            elif stale:
+                print(f'      MIDI for {", ".join(stale)} is still at the old '
+                      'tempo: MIDI is turned off or not installed')
+
         print(f'  OK  {folder.name}: '
               f'{bpm if bpm is not None else "?"} BPM '
               f'(conf {analysis.get("bpm_confidence", 0):.2f}), '
@@ -1430,6 +1488,101 @@ def run_analyze_mode(args):
         print('\ndry run: nothing changed')
     else:
         print(f'\n{analysed} analysed, {skipped} skipped, {failed} failed')
+    return 0
+
+
+def run_midi_mode(args):
+    """`centrifugue_host.py midi <folder>...` -- add MIDI to existing renders.
+
+    Uses the BPM already recorded in each folder's info.json, so the notes
+    line up with the stems' Live Clips. A folder that was never analysed is
+    written at 120; run `analyze` first to avoid that.
+    """
+    import argparse
+    parser = argparse.ArgumentParser(
+        prog='centrifugue_host.py midi',
+        description='Transcribe the pitched stems of already-separated '
+                    'folders to MIDI.')
+    parser.add_argument('folders', nargs='*',
+                        help='stem folders (default: every folder in output_dir)')
+    parser.add_argument('--dry-run', action='store_true',
+                        help='report what would be written without touching anything')
+    parser.add_argument('--force', action='store_true',
+                        help='transcribe folders that already have MIDI')
+    parsed = parser.parse_args(args)
+
+    config = load_config()
+    stored = config.get('midi')
+    # Asking for MIDI by name overrides `enabled: false` in the config
+    config['midi'] = dict(stored if isinstance(stored, dict) else {}, enabled=True)
+    settings = midi.midi_settings(config)
+
+    python = midi.find_python(PROJECT_ROOT)
+    if python is None and not parsed.dry_run:
+        print(f'{midi.VENV_NAME} is not installed; run install.sh')
+        return 1
+
+    if parsed.folders:
+        folders = [Path(os.path.expanduser(f)) for f in parsed.folders]
+    else:
+        folders = sorted(f for f in get_download_dir().iterdir() if f.is_dir())
+
+    written = skipped = failed = 0
+    for folder in folders:
+        if not folder.is_dir():
+            continue
+        stems = postprocess.find_stems(folder)
+        jobs = midi.plan_jobs(stems, settings)
+        if not jobs:
+            continue
+
+        # Without --force a `.mid` that is already there is left alone,
+        # and only the stems that have none are transcribed
+        only = None
+        if not parsed.force:
+            have = set(midi.existing_midi(stems))
+            only = [job['stem'] for job in jobs if job['stem'] not in have]
+            if not only:
+                print(f'  --  {folder.name}: already has MIDI (use --force)')
+                skipped += 1
+                continue
+            jobs = [job for job in jobs if job['stem'] in only]
+
+        try:
+            info = json.loads((folder / 'info.json').read_text())
+            bpm = info.get('analysis', {}).get('bpm')
+            recorded = info.get('midi')
+        except (OSError, ValueError, AttributeError):
+            bpm = recorded = None
+        tempo, source = midi.resolve_tempo(bpm)
+
+        if parsed.dry_run:
+            print(f'  ?   {folder.name}: would transcribe '
+                  f'{", ".join(job["stem"] for job in jobs)} at {tempo} BPM'
+                  + (' (no BPM recorded)' if source == 'default' else ''))
+            continue
+
+        block = transcribe_stem_folder(
+            folder, config, bpm, only=only,
+            log=lambda message: print(f'      {message}'))
+        postprocess.set_info_block(
+            folder, 'midi', block if only is None
+            else midi.merge_blocks(recorded, block))
+        if block['files']:
+            written += 1
+            print(f'  OK  {folder.name}: '
+                  + ', '.join(f'{f["filename"]} ({f["note_count"]} notes)'
+                              for f in block['files'])
+                  + f' at {tempo} BPM'
+                  + (' (no BPM recorded)' if source == 'default' else ''))
+        else:
+            failed += 1
+            print(f'  !!  {folder.name}: {block["reason"]}')
+
+    if parsed.dry_run:
+        print('\ndry run: nothing changed')
+    else:
+        print(f'\n{written} transcribed, {skipped} skipped, {failed} failed')
     return 0
 
 
@@ -1454,6 +1607,9 @@ def main():
     # Operator-facing CLI, not part of the native messaging protocol
     if len(sys.argv) > 1 and sys.argv[1] == 'analyze':
         sys.exit(run_analyze_mode(sys.argv[2:]))
+
+    if len(sys.argv) > 1 and sys.argv[1] == 'midi':
+        sys.exit(run_midi_mode(sys.argv[2:]))
 
     # Check for stale jobs on startup
     adopt_legacy_job()

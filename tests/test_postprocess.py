@@ -125,6 +125,56 @@ def test_apply_renames_moves_the_asd_sidecar(tmp_path):
     assert not (tmp_path / "vocals.flac.asd").exists()
 
 
+def test_apply_renames_moves_the_midi_file(tmp_path):
+    # A re-analysis that lands on a new tempo must not leave
+    # bass_120bpm_Cmaj.mid beside bass_124bpm_Fmin.flac.
+    _folder(tmp_path, "bass_120bpm_Cmaj.flac", "bass_120bpm_Cmaj.mid")
+    planned = postprocess.plan_renames([tmp_path / "bass_120bpm_Cmaj.flac"],
+                                       124.0, "Fmin")
+    postprocess.apply_renames(planned)
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "bass_124bpm_Fmin.flac", "bass_124bpm_Fmin.mid"]
+
+
+def test_apply_renames_leaves_another_stems_midi_alone(tmp_path):
+    _folder(tmp_path, "bass.flac", "vocals.flac", "vocals.mid")
+    planned = postprocess.plan_renames([tmp_path / "bass.flac"], 124.0, "Fmin")
+    postprocess.apply_renames(planned)
+    assert (tmp_path / "vocals.mid").exists()
+    assert not (tmp_path / "bass_124bpm_Fmin.mid").exists()
+
+
+def test_apply_renames_never_overwrites_an_existing_midi(tmp_path):
+    _folder(tmp_path, "bass.flac")
+    (tmp_path / "bass.mid").write_bytes(b"old")
+    (tmp_path / "bass_124bpm_Fmin.mid").write_bytes(b"kept")
+    planned = postprocess.plan_renames([tmp_path / "bass.flac"], 124.0, "Fmin")
+    postprocess.apply_renames(planned)
+    assert (tmp_path / "bass_124bpm_Fmin.mid").read_bytes() == b"kept"
+    assert (tmp_path / "bass.mid").read_bytes() == b"old"
+
+
+def test_a_midi_file_is_not_mistaken_for_a_stem(tmp_path):
+    _folder(tmp_path, "bass_124bpm_Fmin.flac", "bass_124bpm_Fmin.mid")
+    assert list(postprocess.find_stems(tmp_path).values()) == [
+        tmp_path / "bass_124bpm_Fmin.flac"]
+
+
+def test_set_info_block_adds_a_key_and_keeps_the_rest(tmp_path):
+    (tmp_path / "info.json").write_text(json.dumps(
+        {"schema_version": 1, "analysis": {"bpm": 124.0}}))
+    assert postprocess.set_info_block(tmp_path, "midi", {"enabled": True})
+    info = json.loads((tmp_path / "info.json").read_text())
+    assert info == {"schema_version": 1, "analysis": {"bpm": 124.0},
+                    "midi": {"enabled": True}}
+
+
+def test_set_info_block_tolerates_a_missing_or_broken_file(tmp_path):
+    assert postprocess.set_info_block(tmp_path, "midi", {}) is False
+    (tmp_path / "info.json").write_text("[1, 2]")
+    assert postprocess.set_info_block(tmp_path, "midi", {}) is False
+
+
 def test_mp3_tags_use_id3_frame_names():
     args = postprocess._tag_arguments(".mp3", 124.0, "Fmin", "4A")
     assert "TBPM=124" in args and "TKEY=Fmin" in args
