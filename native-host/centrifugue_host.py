@@ -29,6 +29,7 @@ from centrifugue_config import (load_config, save_config, get_output_dir,
 from centrifugue_naming import slugify, resolve_output_folder, publish_folder
 from centrifugue_info import build_info, probe_environment
 import centrifugue_postprocess as postprocess
+import centrifugue_midi as midi
 from centrifugue_cookies import resolve_cookie_spec, find_profiles, score_profile
 from centrifugue_separator import (VOCAL_MODELS, VOCAL_OVERLAP, SIX_STEM_MODEL,
                                    SIX_STEMS, vocal_split, six_stem_split,
@@ -747,6 +748,22 @@ def analyse_stem_folder(folder, config, ffmpeg=None, ffprobe=None,
     return analysis
 
 
+def transcribe_stem_folder(folder, config, bpm, log=log_debug, only=None):
+    """Write a `.mid` beside each pitched stem; return info.json's `midi` block.
+
+    Never raises and never fails a job: MIDI is a bonus on top of the stems,
+    and the block says why when nothing was written. `only` limits the run
+    to the named stems.
+    """
+    try:
+        return midi.transcribe_stems(
+            postprocess.find_stems(folder), config, bpm,
+            midi.find_python(PROJECT_ROOT), log=log, only=only)
+    except Exception as exc:
+        log(f'midi failed: {exc}')
+        return midi.info_block(True, reason=f'failed: {exc}')
+
+
 def run_stem_separation_background(job_id, url, quality, genre, title):
     """Run stem separation as independent worker process with real-time progress parsing"""
     global active_process
@@ -1074,6 +1091,15 @@ def run_stem_separation_background(job_id, url, quality, genre, title):
                 if entry['filename'] in renamed:
                     entry['filename'] = renamed[entry['filename']]
 
+        # After analysis: the files carry their final names by now, and the
+        # MIDI is written at the tempo that was just detected
+        if midi.will_run(config, midi.find_python(PROJECT_ROOT)):
+            write_progress('finalizing', 'Transcribing MIDI...', percent=97,
+                          job_id=job_id, video_title=title, action='download_stems',
+                          quality=quality, genre=genre)
+        midi_info = transcribe_stem_folder(
+            staging, config, analysis.get('bpm') if analysis else None)
+
         if config.get('write_info_json', True):
             ext = Path(copied_files[0]['filename']).suffix.lstrip('.')
             info = build_info(
@@ -1107,6 +1133,7 @@ def run_stem_separation_background(job_id, url, quality, genre, title):
                     'live_set': analysis.get('live_set'),
                     'live_clips': analysis.get('live_clips'),
                 }
+            info['midi'] = midi_info
             (staging / 'info.json').write_text(json.dumps(info, indent=2) + '\n')
 
         publish_folder(staging, target, overwrite)
