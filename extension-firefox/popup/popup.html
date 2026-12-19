@@ -98,7 +98,8 @@
       background: #f3e5f5;
     }
     .genre-options {
-      display: flex;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
       gap: 8px;
       margin-bottom: 12px;
     }
@@ -257,6 +258,10 @@
           <div class="label">Rock</div>
           <div class="desc">Vocals/Drums/Bass</div>
         </div>
+        <div class="genre-option" data-genre="sixstem">
+          <div class="label">6 Stems</div>
+          <div class="desc">+ Guitar, Piano</div>
+        </div>
       </div>
 
       <h3>Quality</h3>
@@ -284,7 +289,7 @@
       Cancel Download
     </button>
   </div>
-  <div class="hint">Full: All 4 stems | Hip Hop: Vocals + Beat | Rock: Vocals, Drums, Bass</div>
+  <div class="hint">Full: All 4 stems | Hip Hop: Vocals + Beat | Rock: Vocals, Drums, Bass | 6 Stems: adds Guitar and Piano with its own model, so Quality does not apply</div>
   <div id="queueSection">
     <div class="queue-header">Queue <span id="queueCount"></span></div>
     <div id="queueList"></div>

@@ -181,6 +181,7 @@ function injectStyles() {
 
     .centrifugue-options-row {
       display: flex;
+      flex-wrap: wrap;
       gap: 8px;
       margin-bottom: 12px;
     }
@@ -202,6 +203,10 @@ function injectStyles() {
     .centrifugue-option.selected {
       border-color: #9c27b0;
       background: rgba(156, 39, 176, 0.2);
+    }
+    .centrifugue-genre-option {
+      flex: 1 1 calc(50% - 4px);
+      box-sizing: border-box;
     }
     .centrifugue-genre-option.selected {
       border-color: #ff5722;
@@ -456,6 +461,10 @@ function createMenu() {
           <div class="centrifugue-option centrifugue-genre-option" data-genre="rock">
             <div class="centrifugue-option-label">Rock</div>
             <div class="centrifugue-option-desc">Vox/Drums/Bass</div>
+          </div>
+          <div class="centrifugue-option centrifugue-genre-option" data-genre="sixstem">
+            <div class="centrifugue-option-label">6 Stems</div>
+            <div class="centrifugue-option-desc">+ Guitar, Piano</div>
           </div>
         </div>
 
