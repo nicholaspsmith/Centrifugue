@@ -510,3 +510,165 @@ def test_worker_leaves_no_partial_file_when_the_write_fails(tmp_path):
 
     assert files == [] and failed[0]["stem"] == "bass"
     assert list(tmp_path.iterdir()) == []
+
+
+# -- note events for the tab stage ------------------------------------------
+
+def _writes_notes(request):
+    """Answer like the worker: a `.mid` per MIDI job, a notes file per ask."""
+    for job in request["jobs"]:
+        if job.get("notes"):
+            Path(job["notes"]).write_text(json.dumps({"events": []}))
+    return {"basic_pitch": "0.4.0", "error": None, "failed": [],
+            "files": [{"stem": job["stem"], "filename": Path(job["output"]).name,
+                       "note_count": 7}
+                      for job in request["jobs"] if job.get("output")]}
+
+
+def test_note_events_become_plain_json_values():
+    class Float(float):
+        """Stands in for numpy's float32, which json cannot write."""
+
+    events = worker.note_events([
+        (Float(0.50001), Float(1.25), Float(40), Float(0.61239), [0, Float(1)]),
+        (1.5, 2.0, 43, 0.4, None)])
+    assert events == [[0.5, 1.25, 40, 0.6124, [0, 1]], [1.5, 2.0, 43, 0.4, None]]
+    assert json.loads(json.dumps(events)) == events
+    assert all(type(value) in (float, int, list, type(None))
+               for event in events for value in event)
+
+
+def test_worker_writes_note_events_beside_the_midi(tmp_path):
+    def predict(audio, model, **kwargs):
+        return None, _Midi(), [(0.0, 0.5, 40, 0.5, [0, 1, 2])]
+
+    notes = tmp_path / "scratch" / "bass.notes.json"
+    notes.parent.mkdir()
+    jobs = [{"stem": "bass", "audio": "bass.flac", "params": {},
+             "output": str(tmp_path / "bass.mid"), "notes": str(notes)}]
+    files, failed = worker.transcribe(jobs, 120.0, predict, None, bend_steps=3)
+
+    assert [f["stem"] for f in files] == ["bass"] and failed == []
+    assert json.loads(notes.read_text()) == {
+        "stem": "bass", "bend_steps_per_semitone": 3,
+        "events": [[0.0, 0.5, 40, 0.5, [0, 1, 2]]]}
+    assert list(notes.parent.iterdir()) == [notes]
+
+
+def test_a_notes_only_job_writes_no_midi(tmp_path):
+    def predict(audio, model, **kwargs):
+        return None, _Midi(), [(0.0, 0.5, 40, 0.5, None)]
+
+    notes = tmp_path / "guitar.notes.json"
+    jobs = [{"stem": "guitar", "audio": "guitar.flac", "params": {},
+             "output": None, "notes": str(notes)}]
+    files, failed = worker.transcribe(jobs, 120.0, predict, None)
+
+    assert files == [] and failed == []
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["guitar.notes.json"]
+
+
+def test_losing_the_note_events_does_not_undo_the_midi(tmp_path):
+    def predict(audio, model, **kwargs):
+        return None, _Midi(), []
+
+    nowhere = str(tmp_path / "missing" / "notes.json")
+    jobs = [{"stem": "bass", "audio": "bass.flac", "params": {},
+             "output": str(tmp_path / "bass.mid"), "notes": nowhere},
+            {"stem": "guitar", "audio": "guitar.flac", "params": {},
+             "output": None, "notes": nowhere}]
+    files, failed = worker.transcribe(jobs, 120.0, predict, None)
+
+    assert [f["stem"] for f in files] == ["bass"]
+    # A job that was only ever for its notes has nothing else to show
+    assert [f["stem"] for f in failed] == ["guitar"]
+
+
+def test_one_run_serves_the_midi_and_the_tab(tmp_path):
+    seen = {}
+    stems = _stems(tmp_path, "bass.flac", "guitar.flac", "vocals.flac")
+    notes = {"bass": tmp_path / "bass.notes.json",
+             "guitar": tmp_path / "guitar.notes.json"}
+    problems = {}
+    block = midi.transcribe_stems(
+        stems, {"midi": {"stems": ["bass", "vocals"]}}, 120.0, "/venv/python",
+        run=_fake_worker(_writes_notes, seen=seen), notes=notes,
+        problems=problems)
+
+    asked = {job["stem"]: job for job in seen["request"]["jobs"]}
+    assert list(asked) == ["bass", "vocals", "guitar"]
+    assert asked["bass"]["notes"] == str(notes["bass"])
+    assert asked["bass"]["output"].endswith("bass.mid")
+    assert "notes" not in asked["vocals"]
+    # Guitar is not in midi.stems: it is run for its notes and nothing else
+    assert asked["guitar"]["output"] is None
+    assert asked["guitar"]["params"] == midi.params_for("guitar")
+    assert [f["stem"] for f in block["files"]] == ["bass", "vocals"]
+    assert block["failed"] == [] and problems == {}
+
+
+def test_notes_are_collected_even_when_midi_is_off(tmp_path):
+    seen = {}
+    stems = _stems(tmp_path, "bass.flac")
+    problems = {}
+    block = midi.transcribe_stems(
+        stems, {"midi": {"enabled": False}}, 120.0, "/venv/python",
+        run=_fake_worker(_writes_notes, seen=seen),
+        notes={"bass": tmp_path / "bass.notes.json"}, problems=problems)
+
+    assert block["enabled"] is False and block["files"] == []
+    assert [(job["stem"], job["output"]) for job in seen["request"]["jobs"]] == [
+        ("bass", None)]
+    assert not (tmp_path / "bass.mid").exists()
+    assert problems == {}
+
+
+def test_a_stem_without_notes_says_why(tmp_path):
+    stems = _stems(tmp_path, "bass.flac", "guitar.flac")
+    notes = {name: tmp_path / f"{name}.notes.json" for name in stems}
+
+    def payload(request):
+        return {"basic_pitch": "0.4.0", "error": None, "files": [],
+                "failed": [{"stem": "bass", "error": "bad audio"}]}
+
+    problems = {}
+    midi.transcribe_stems(stems, {}, 120.0, "/venv/python",
+                          run=_fake_worker(payload), notes=notes,
+                          problems=problems)
+    assert problems == {"bass": "bad audio", "guitar": "worker gave no result"}
+
+    problems = {}
+    midi.transcribe_stems(stems, {}, 120.0, None, run=None, notes=notes,
+                          problems=problems)
+    assert problems == {"bass": midi.NOT_INSTALLED,
+                        "guitar": midi.NOT_INSTALLED}
+
+
+def test_collecting_notes_alone_touches_no_midi(tmp_path):
+    seen = {}
+    stems = _stems(tmp_path, "bass.flac", "guitar.flac", "drums.flac")
+    (tmp_path / "bass.mid").write_bytes(b"mine")
+    notes = {name: tmp_path / f"{name}.notes.json" for name in stems}
+    problems = midi.collect_notes(
+        stems, {}, "/venv/python", notes,
+        run=_fake_worker(_writes_notes, seen=seen))
+
+    assert problems == {}
+    assert [(job["stem"], job["output"]) for job in seen["request"]["jobs"]] == [
+        ("bass", None), ("guitar", None)]
+    assert (tmp_path / "bass.mid").read_bytes() == b"mine"
+    assert notes["bass"].exists() and not notes["drums"].exists()
+
+
+def test_collecting_notes_reports_what_it_could_not_get(tmp_path):
+    stems = _stems(tmp_path, "bass.flac")
+    notes = {"bass": tmp_path / "bass.notes.json"}
+    logged = []
+    assert midi.collect_notes(stems, {}, None, notes) == {
+        "bass": midi.NOT_INSTALLED}
+    problems = midi.collect_notes(
+        stems, {}, "/venv/python", notes, log=logged.append,
+        run=_fake_worker(None, returncode=1, stderr="boom"))
+    assert problems == {"bass": "worker exited 1: boom"}
+    assert logged == ["no note events for bass: worker exited 1: boom"]
+    assert midi.collect_notes(stems, {}, "/venv/python", {}) == {}

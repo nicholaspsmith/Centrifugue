@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 
 from centrifugue_midi import DEFAULT_SETTINGS as _MIDI_DEFAULTS
+from centrifugue_tab import DEFAULT_SETTINGS as _TAB_DEFAULTS
 
 DEFAULT_CONFIG = {
     "output_dir": "~/Downloads",
@@ -39,6 +40,10 @@ DEFAULT_CONFIG = {
     # venv. `stems` picks which; `params` overrides Basic Pitch settings per
     # stem. The defaults and what is accepted live in centrifugue_midi.
     "midi": copy.deepcopy(_MIDI_DEFAULTS),
+    # A Guitar Pro .gp5 beside each guitar and bass stem, written from the
+    # same Basic Pitch run as the MIDI. The tunings, the grid and the
+    # fingering weights are described in centrifugue_tab.
+    "tab": copy.deepcopy(_TAB_DEFAULTS),
 }
 
 

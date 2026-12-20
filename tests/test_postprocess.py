@@ -136,6 +136,24 @@ def test_apply_renames_moves_the_midi_file(tmp_path):
         "bass_124bpm_Fmin.flac", "bass_124bpm_Fmin.mid"]
 
 
+def test_apply_renames_moves_the_guitar_pro_tab(tmp_path):
+    _folder(tmp_path, "bass_120bpm_Cmaj.flac", "bass_120bpm_Cmaj.gp5",
+            "song.gp5")
+    planned = postprocess.plan_renames([tmp_path / "bass_120bpm_Cmaj.flac"],
+                                       124.0, "Fmin")
+    postprocess.apply_renames(planned)
+    # The all-tracks file is named after the folder, not a stem: it stays
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "bass_124bpm_Fmin.flac", "bass_124bpm_Fmin.gp5", "song.gp5"]
+
+
+def test_a_guitar_pro_tab_is_not_mistaken_for_a_stem(tmp_path):
+    _folder(tmp_path, "bass_124bpm_Fmin.flac", "bass_124bpm_Fmin.gp5",
+            "song.gp5")
+    assert list(postprocess.find_stems(tmp_path).values()) == [
+        tmp_path / "bass_124bpm_Fmin.flac"]
+
+
 def test_apply_renames_leaves_another_stems_midi_alone(tmp_path):
     _folder(tmp_path, "bass.flac", "vocals.flac", "vocals.mid")
     planned = postprocess.plan_renames([tmp_path / "bass.flac"], 124.0, "Fmin")

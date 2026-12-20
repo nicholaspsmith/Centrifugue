@@ -134,6 +134,14 @@ def midi_settings(config):
     }
 
 
+def stem_params(config, stem):
+    """Basic Pitch settings for one stem, whether or not `midi.stems` has it."""
+    raw = (config or {}).get("midi")
+    overrides = raw.get("params") if isinstance(raw, dict) else None
+    return params_for(
+        stem, overrides.get(stem) if isinstance(overrides, dict) else None)
+
+
 def resolve_tempo(bpm):
     """(tempo, source) for the MIDI file: the detected BPM, else 120."""
     if _is_number(bpm) and bpm > 0:
@@ -190,49 +198,43 @@ def find_python(project_root):
 def _discard_partials(jobs):
     """Remove `<name>.mid.tmp` files a killed worker left behind."""
     for job in jobs:
+        if not job.get("output"):
+            continue
         try:
             os.unlink(job["output"] + ".tmp")
         except OSError:
             pass
 
 
-def transcribe_stems(stems, config, bpm, python, log=None, timeout=1800,
-                     run=subprocess.run, only=None):
-    """Write a `.mid` beside each pitched stem. Returns the info block.
+NOT_INSTALLED = f"{VENV_NAME} is not installed; run install.sh"
 
-    `stems` maps stem name -> audio path (postprocess.find_stems). `python`
-    is the Basic Pitch interpreter, or None when the venv is missing.
-    `only` restricts the run to those stems.
+
+def _notes_jobs(stems, config, notes, skip=()):
+    """Jobs that only hand a stem's note events on, writing no `.mid`."""
+    return [{"stem": name, "audio": str(stems[name]), "output": None,
+             "notes": str(path), "params": stem_params(config, name)}
+            for name, path in (notes or {}).items()
+            if name in stems and name not in skip
+            and name not in UNPITCHED_STEMS]
+
+
+def run_json_worker(script, request, python, timeout, run=subprocess.run):
+    """Run a worker script under the Basic Pitch venv. Returns (payload, stopped).
+
+    The worker is given a request file and a result file. `payload` is what
+    it reported, `{}` when it reported nothing; `stopped` says why it ended
+    early, or None.
     """
-    def note(message):
-        if log:
-            log(message)
-
-    settings = midi_settings(config)
-    if not settings["enabled"]:
-        return info_block(False, reason="disabled in config")
-    if python is None:
-        note(f"{VENV_NAME} not found; skipping MIDI")
-        return info_block(True, reason=f"{VENV_NAME} is not installed; "
-                                       "run install.sh")
-
-    jobs = plan_jobs(stems, settings, only)
-    if not jobs:
-        return info_block(True, reason="no pitched stems to transcribe")
-
-    tempo, tempo_source = resolve_tempo(bpm)
-    params = {job["stem"]: job["params"] for job in jobs}
-    worker = Path(__file__).resolve().parent / "centrifugue_midi_worker.py"
-
+    worker = Path(__file__).resolve().parent / script
     stopped = None
-    with tempfile.TemporaryDirectory(prefix="centrifugue-midi-") as scratch:
-        request = Path(scratch) / "jobs.json"
+    with tempfile.TemporaryDirectory(prefix="centrifugue-worker-") as scratch:
+        asked = Path(scratch) / "jobs.json"
         response = Path(scratch) / "result.json"
-        request.write_text(json.dumps({"tempo": tempo, "jobs": jobs}))
+        asked.write_text(json.dumps(request))
         try:
             # The result comes back in a file: Basic Pitch and CoreML both
             # print to stdout, so stdout cannot carry JSON.
-            result = run([str(python), str(worker), str(request), str(response)],
+            result = run([str(python), str(worker), str(asked), str(response)],
                          capture_output=True, text=True, timeout=timeout)
             if result.returncode != 0:
                 tail = (result.stderr or "").strip()[-300:]
@@ -250,13 +252,113 @@ def transcribe_stems(stems, config, bpm, python, log=None, timeout=1800,
             payload = None
     if not isinstance(payload, dict):
         payload = {}
+    return payload, stopped
+
+
+def _run_worker(jobs, tempo, python, timeout, run):
+    """Run Basic Pitch over `jobs`, clearing up after a worker that died."""
+    payload, stopped = run_json_worker(
+        "centrifugue_midi_worker.py", {"tempo": tempo, "jobs": jobs},
+        python, timeout, run)
+    if stopped:
+        _discard_partials(jobs)
+    return payload, stopped
+
+
+def _problems(jobs, payload, stopped):
+    """{stem: why} for every job the worker did not finish."""
+    cause = payload.get("error") or stopped or "worker gave no result"
+    found = {entry.get("stem"): entry.get("error") or cause
+             for entry in payload.get("failed") or []}
+    done = {entry.get("stem") for entry in payload.get("files") or []}
+    for job in jobs:
+        finished = (job["stem"] in done if job.get("output")
+                    else os.path.exists(job["notes"]))
+        if not finished:
+            found.setdefault(job["stem"], cause)
+    return found
+
+
+def collect_notes(stems, config, python, notes, log=None, timeout=1800,
+                  run=subprocess.run):
+    """Run Basic Pitch for note events alone, leaving every `.mid` as it is.
+
+    `notes` maps stem name -> the JSON file to write. Returns {stem: why}
+    for the stems that got none.
+    """
+    jobs = _notes_jobs(stems, config, notes)
+    if python is None:
+        return {job["stem"]: NOT_INSTALLED for job in jobs}
+    if not jobs:
+        return {}
+    payload, stopped = _run_worker(jobs, DEFAULT_TEMPO, python, timeout, run)
+    problems = _problems(jobs, payload, stopped)
+    if log:
+        for stem, why in problems.items():
+            log(f"no note events for {stem}: {why}")
+    return problems
+
+
+def transcribe_stems(stems, config, bpm, python, log=None, timeout=1800,
+                     run=subprocess.run, only=None, notes=None,
+                     problems=None):
+    """Write a `.mid` beside each pitched stem. Returns the info block.
+
+    `stems` maps stem name -> audio path (postprocess.find_stems). `python`
+    is the Basic Pitch interpreter, or None when the venv is missing.
+    `only` restricts the run to those stems.
+
+    `notes` maps stem name -> a JSON file that should receive that stem's
+    raw note events, for the tab stage: one Basic Pitch run then serves
+    both. Those stems are run even when MIDI is off or does not list them.
+    `problems`, when given, is filled with {stem: why} for them.
+    """
+    def note(message):
+        if log:
+            log(message)
+
+    settings = midi_settings(config)
+    disabled = info_block(False, reason="disabled in config")
+    if python is None:
+        for name in notes or {}:
+            if problems is not None:
+                problems[name] = NOT_INSTALLED
+        if not settings["enabled"]:
+            return disabled
+        note(f"{VENV_NAME} not found; skipping MIDI")
+        return info_block(True, reason=NOT_INSTALLED)
+
+    jobs = plan_jobs(stems, settings, only) if settings["enabled"] else []
+    for job in jobs:
+        if job["stem"] in (notes or {}):
+            job["notes"] = str(notes[job["stem"]])
+    extra = _notes_jobs(stems, config, notes,
+                        skip={job["stem"] for job in jobs})
+    nothing = (info_block(True, reason="no pitched stems to transcribe")
+               if settings["enabled"] else disabled)
+    if not jobs and not extra:
+        return nothing
+
+    tempo, tempo_source = resolve_tempo(bpm)
+    params = {job["stem"]: job["params"] for job in jobs}
+    payload, stopped = _run_worker(jobs + extra, tempo, python, timeout, run)
     if stopped:
         note(f"MIDI {stopped}")
-        _discard_partials(jobs)
+    if problems is not None:
+        found = _problems(jobs + extra, payload, stopped)
+        for job in jobs + extra:
+            if job.get("notes") and not os.path.exists(job["notes"]):
+                problems[job["stem"]] = found.get(
+                    job["stem"], "no note events were written")
+    if not jobs:
+        return nothing
 
+    ours = {job["stem"] for job in jobs}
     files = []
     for entry in payload.get("files") or []:
         stem = entry.get("stem")
+        if stem not in ours:
+            continue
         files.append({
             "stem": stem,
             "filename": entry.get("filename"),
@@ -264,7 +366,8 @@ def transcribe_stems(stems, config, bpm, python, log=None, timeout=1800,
             "params": params.get(stem),
         })
     failed = [{"stem": entry.get("stem"), "error": entry.get("error")}
-              for entry in payload.get("failed") or []]
+              for entry in payload.get("failed") or []
+              if entry.get("stem") in ours]
     # A stem the worker never reported on is a failure too, not a silence
     accounted = {entry["stem"] for entry in files + failed}
     cause = payload.get("error") or stopped or "worker gave no result"
@@ -290,7 +393,7 @@ def will_run(config, python):
     return midi_settings(config)["enabled"] and python is not None
 
 
-def stale_stems(block, bpm, stems):
+def stale_stems(block, bpm, stems, path_for=midi_path):
     """Stems whose recorded MIDI was written at a tempo that no longer holds.
 
     The notes in a `.mid` are placed by beat, so after a re-analysis lands on
@@ -306,10 +409,10 @@ def stale_stems(block, bpm, stems):
     recorded = [entry.get("stem") for entry in block.get("files") or []
                 if isinstance(entry, dict)]
     return [name for name in recorded
-            if name in stems and os.path.exists(midi_path(stems[name]))]
+            if name in stems and os.path.exists(path_for(stems[name]))]
 
 
-def follow_renames(block, stems):
+def follow_renames(block, stems, path_for=midi_path):
     """Point the recorded filenames at where a rename left the files.
 
     A re-analysis can change the key and keep the tempo: the `.mid` files
@@ -322,7 +425,7 @@ def follow_renames(block, stems):
     for entry in block.get("files") or []:
         if not isinstance(entry, dict) or entry.get("stem") not in stems:
             continue
-        current = midi_path(stems[entry["stem"]])
+        current = path_for(stems[entry["stem"]])
         if current.name != entry.get("filename") and current.exists():
             entry["filename"] = current.name
             changed = True

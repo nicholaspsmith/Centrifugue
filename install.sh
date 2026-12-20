@@ -137,8 +137,9 @@ echo
 # its pins fight the ones Demucs and audio-separator need. Python 3.11 or
 # 3.10 is required -- on those it installs CoreML only, while anything newer
 # makes it ask for a TensorFlow build that does not exist for macOS.
-# Optional: when this fails, stems are still separated, just without MIDI.
-echo "Setting up Basic Pitch (per-stem MIDI)..."
+# Optional: when this fails, stems are still separated, just without MIDI
+# or Guitar Pro tabs.
+echo "Setting up Basic Pitch (per-stem MIDI and Guitar Pro tabs)..."
 install_basic_pitch() {
     if [ ! -x "$MIDI_VENV_DIR/bin/python" ]; then
         local python=""
@@ -168,8 +169,17 @@ install_basic_pitch() {
 }
 if install_basic_pitch; then
     echo "  [OK] Basic Pitch installed"
+    # PyGuitarPro writes the Guitar Pro tabs from Basic Pitch's notes. It is
+    # pure Python, so it shares this venv. Installed on every run, which is
+    # how a venv made before tabs existed gets it. Optional like the rest.
+    if "$MIDI_VENV_DIR/bin/python" -m pip install --quiet "pyguitarpro==0.11" \
+        && "$MIDI_VENV_DIR/bin/python" -c "import guitarpro" > /dev/null 2>&1; then
+        echo "  [OK] PyGuitarPro installed (Guitar Pro tabs)"
+    else
+        echo "  [WARN] PyGuitarPro is not available - no Guitar Pro tabs will be written"
+    fi
 else
-    echo "  [WARN] Basic Pitch is not available - stems will be saved without MIDI"
+    echo "  [WARN] Basic Pitch is not available - stems will be saved without MIDI or tabs"
 fi
 
 echo

@@ -148,20 +148,21 @@ def plan_renames(paths, bpm=None, key=None):
 def _companions(source, target):
     """(old, new) for each file that is tied to a stem by its name.
 
-    Live's `.asd` appends to the full filename; a transcribed `.mid`
-    replaces the extension.
+    Live's `.asd` appends to the full filename; a transcribed `.mid` and
+    a `.gp5` tab replace the extension.
     """
     return (
         (source.with_name(source.name + ".asd"),
          target.with_name(target.name + ".asd")),
         (source.with_suffix(".mid"), target.with_suffix(".mid")),
+        (source.with_suffix(".gp5"), target.with_suffix(".gp5")),
     )
 
 
 def apply_renames(planned, log=None):
-    """Rename stems, carrying each one's `.asd` and `.mid` along with it.
+    """Rename stems, carrying each one's `.asd`, `.mid` and `.gp5` with it.
 
-    Both are bound to the audio file by name. Leaving one behind would
+    All are bound to the audio file by name. Leaving one behind would
     orphan Live's existing analysis, or leave `bass_120bpm_Cmaj.mid` beside
     `bass_124bpm_Fmin.flac`.
     """

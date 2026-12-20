@@ -30,6 +30,7 @@ from centrifugue_naming import slugify, resolve_output_folder, publish_folder
 from centrifugue_info import build_info, probe_environment
 import centrifugue_postprocess as postprocess
 import centrifugue_midi as midi
+import centrifugue_tab as tab
 from centrifugue_cookies import resolve_cookie_spec, find_profiles, score_profile
 from centrifugue_separator import (VOCAL_MODELS, VOCAL_OVERLAP, SIX_STEM_MODEL,
                                    SIX_STEMS, vocal_split, six_stem_split,
@@ -748,20 +749,60 @@ def analyse_stem_folder(folder, config, ffmpeg=None, ffprobe=None,
     return analysis
 
 
-def transcribe_stem_folder(folder, config, bpm, log=log_debug, only=None):
+def transcribe_stem_folder(folder, config, bpm, log=log_debug, only=None,
+                           notes=None, problems=None):
     """Write a `.mid` beside each pitched stem; return info.json's `midi` block.
 
     Never raises and never fails a job: MIDI is a bonus on top of the stems,
     and the block says why when nothing was written. `only` limits the run
-    to the named stems.
+    to the named stems. `notes` and `problems` are the tab stage's: see
+    midi.transcribe_stems.
     """
     try:
         return midi.transcribe_stems(
             postprocess.find_stems(folder), config, bpm,
-            midi.find_python(PROJECT_ROOT), log=log, only=only)
+            midi.find_python(PROJECT_ROOT), log=log, only=only,
+            notes=notes, problems=problems)
     except Exception as exc:
         log(f'midi failed: {exc}')
         return midi.info_block(True, reason=f'failed: {exc}')
+
+
+def tab_notes(folder, config, bpm, scratch, only=None, tunings=None):
+    """{stem: note-event file} for the stems that are going to get a tab.
+
+    Empty when no tab will be written, so Basic Pitch is not run for
+    nothing. The files go in `scratch`; nothing is written here.
+    """
+    try:
+        if not tab.will_run(config, midi.find_python(PROJECT_ROOT), bpm):
+            return {}
+        jobs, _ = tab.plan_jobs(postprocess.find_stems(folder),
+                                tab.tab_settings(config), only, tunings)
+        return {job['stem']: Path(scratch) / f"{job['stem']}.notes.json"
+                for job in jobs}
+    except Exception:
+        return {}
+
+
+def tab_stem_folder(folder, config, bpm, notes, title=None, final_name=None,
+                    problems=None, log=log_debug, only=None, tunings=None):
+    """Write a `.gp5` beside each guitar and bass stem; return the `tab` block.
+
+    Never raises and never fails a job, like the MIDI step. `notes` are the
+    note-event files that step left; `final_name` is the folder's name once
+    published, which the all-tracks file is named after.
+    """
+    try:
+        folder = Path(folder)
+        return tab.write_tabs(
+            postprocess.find_stems(folder), config, bpm,
+            midi.find_python(PROJECT_ROOT), notes, title=title,
+            combined=folder / f'{final_name or folder.name}{tab.SUFFIX}',
+            problems=problems, log=log, only=only, tunings=tunings)
+    except Exception as exc:
+        log(f'tab failed: {exc}')
+        return tab.info_block(True, reason=f'failed: {exc}')
 
 
 def run_stem_separation_background(job_id, url, quality, genre, title):
@@ -1092,13 +1133,34 @@ def run_stem_separation_background(job_id, url, quality, genre, title):
                     entry['filename'] = renamed[entry['filename']]
 
         # After analysis: the files carry their final names by now, and the
-        # MIDI is written at the tempo that was just detected
-        if midi.will_run(config, midi.find_python(PROJECT_ROOT)):
-            write_progress('finalizing', 'Transcribing MIDI...', percent=97,
-                          job_id=job_id, video_title=title, action='download_stems',
-                          quality=quality, genre=genre)
-        midi_info = transcribe_stem_folder(
-            staging, config, analysis.get('bpm') if analysis else None)
+        # MIDI is written at the tempo that was just detected. The tabs
+        # come from the same Basic Pitch run, through its note events.
+        bpm = analysis.get('bpm') if analysis else None
+        try:
+            scratch = tempfile.mkdtemp(prefix='centrifugue-notes-')
+        except OSError as exc:
+            # No scratch folder, no note events: the tabs say so, the job goes on
+            log_debug(f'no scratch folder for note events: {exc}')
+            scratch = None
+        try:
+            notes = tab_notes(staging, config, bpm, scratch)
+            problems = {}
+            if midi.will_run(config, midi.find_python(PROJECT_ROOT)) or notes:
+                write_progress('finalizing', 'Transcribing MIDI...', percent=97,
+                              job_id=job_id, video_title=title,
+                              action='download_stems', quality=quality, genre=genre)
+            midi_info = transcribe_stem_folder(
+                staging, config, bpm, notes=notes, problems=problems)
+            if notes:
+                write_progress('finalizing', 'Writing tabs...', percent=98,
+                              job_id=job_id, video_title=title,
+                              action='download_stems', quality=quality, genre=genre)
+            tab_info = tab_stem_folder(
+                staging, config, bpm, notes, title=title,
+                final_name=target.name, problems=problems)
+        finally:
+            if scratch:
+                shutil.rmtree(scratch, ignore_errors=True)
 
         if config.get('write_info_json', True):
             ext = Path(copied_files[0]['filename']).suffix.lstrip('.')
@@ -1134,6 +1196,7 @@ def run_stem_separation_background(job_id, url, quality, genre, title):
                     'live_clips': analysis.get('live_clips'),
                 }
             info['midi'] = midi_info
+            info['tab'] = tab_info
             (staging / 'info.json').write_text(json.dumps(info, indent=2) + '\n')
 
         publish_folder(staging, target, overwrite)
@@ -1378,6 +1441,8 @@ def run_analyze_mode(args):
     parser.add_argument('--no-alc', action='store_true')
     parser.add_argument('--no-midi', action='store_true',
                         help='leave existing MIDI files as they are')
+    parser.add_argument('--no-tab', action='store_true',
+                        help='leave existing Guitar Pro tabs as they are')
     parser.add_argument('--force', action='store_true',
                         help='re-analyse folders that already have results')
     parsed = parser.parse_args(args)
@@ -1449,33 +1514,92 @@ def run_analyze_mode(args):
         analysed += 1
         bpm = analysis.get('bpm')
 
-        # MIDI notes are placed by beat, so files written at the old tempo
-        # no longer line up. Only the files info.json records are redone:
-        # `midi` is the command that adds MIDI, and a `.mid` with no record
-        # may be the user's own.
-        if not parsed.no_midi:
-            try:
-                recorded = json.loads((folder / 'info.json').read_text()).get('midi')
-            except (OSError, ValueError, AttributeError):
-                recorded = None
-            stems = postprocess.find_stems(folder)
-            if midi.follow_renames(recorded, stems):
-                postprocess.set_info_block(folder, 'midi', recorded)
-            stale = midi.stale_stems(recorded, bpm, stems)
-            if stale and midi.will_run(config, midi.find_python(PROJECT_ROOT)):
-                block = transcribe_stem_folder(
-                    folder, config, bpm, only=stale,
-                    log=lambda message: print(f'      {message}'))
+        try:
+            recorded_info = json.loads((folder / 'info.json').read_text())
+        except (OSError, ValueError):
+            recorded_info = None
+        if not isinstance(recorded_info, dict):
+            recorded_info = {}
+        stems = postprocess.find_stems(folder)
+        python = midi.find_python(PROJECT_ROOT)
+
+        def echo(message):
+            print(f'      {message}')
+
+        def outcome(block):
+            return ((', '.join(f['stem'] for f in block['files']) or 'none')
+                    + (f' (failed: {", ".join(f["stem"] for f in block["failed"])};'
+                       ' those files are still at the old tempo)'
+                       if block['failed'] else ''))
+
+        # MIDI notes and a tab's bars are placed by beat, so files written
+        # at the old tempo no longer line up. Only the files info.json
+        # records are redone: `midi` and `tab` are the commands that add
+        # them, and a file with no record may be the user's own.
+        # The rename above moved the `.mid` and `.gp5` files with their
+        # stems whatever was asked for, so the records follow them even
+        # under --no-midi and --no-tab
+        recorded = recorded_info.get('midi')
+        if midi.follow_renames(recorded, stems):
+            postprocess.set_info_block(folder, 'midi', recorded)
+        tab_recorded = recorded_info.get('tab')
+        if tab.follow_renames(tab_recorded, stems):
+            postprocess.set_info_block(folder, 'tab', tab_recorded)
+        tab_stale = ([] if parsed.no_tab
+                     else tab.stale_stems(tab_recorded, bpm, stems))
+        scratch = tempfile.mkdtemp(prefix='centrifugue-notes-')
+        try:
+            # One Basic Pitch run serves both when both are being redone
+            notes, problems, collected = {}, {}, False
+            if tab_stale and tab.will_run(config, python, bpm):
+                notes = {name: Path(scratch) / f'{name}.notes.json'
+                         for name in tab_stale}
+
+            if not parsed.no_midi:
+                stale = midi.stale_stems(recorded, bpm, stems)
+                if stale and midi.will_run(config, python):
+                    block = transcribe_stem_folder(
+                        folder, config, bpm, only=stale, notes=notes,
+                        problems=problems, log=echo)
+                    collected = True
+                    postprocess.set_info_block(
+                        folder, 'midi', midi.merge_blocks(recorded, block))
+                    print(f'      MIDI rewritten at {block["tempo_used"]} BPM: '
+                          + outcome(block))
+                elif stale:
+                    print(f'      MIDI for {", ".join(stale)} is still at the old '
+                          'tempo: MIDI is turned off or not installed')
+
+            if notes:
+                if not collected:
+                    problems = midi.collect_notes(
+                        stems, config, python, notes, log=echo)
+                # Keep the tuning each tab was written in: it may have
+                # been chosen for this folder, not taken from the config
+                tunings = {}
+                for entry in tab_recorded.get('files') or []:
+                    if not isinstance(entry, dict):
+                        continue
+                    role = tab.role_of(entry.get('stem'))
+                    if (entry.get('stem') in tab_stale
+                            and entry.get('tuning') in tab.tunings_for(role)):
+                        tunings[role] = entry['tuning']
+                song = recorded_info.get('song')
+                block = tab_stem_folder(
+                    folder, config, bpm, notes,
+                    title=(song.get('title') if isinstance(song, dict)
+                           else None) or folder.name,
+                    problems=problems, only=tab_stale, tunings=tunings,
+                    log=echo)
                 postprocess.set_info_block(
-                    folder, 'midi', midi.merge_blocks(recorded, block))
-                print(f'      MIDI rewritten at {block["tempo_used"]} BPM: '
-                      + (', '.join(f['stem'] for f in block['files']) or 'none')
-                      + (f' (failed: {", ".join(f["stem"] for f in block["failed"])};'
-                         ' those files are still at the old tempo)'
-                         if block['failed'] else ''))
-            elif stale:
-                print(f'      MIDI for {", ".join(stale)} is still at the old '
-                      'tempo: MIDI is turned off or not installed')
+                    folder, 'tab', tab.merge_blocks(tab_recorded, block))
+                print(f'      tabs rewritten at {block["tempo_in_file"]} BPM: '
+                      + outcome(block))
+            elif tab_stale:
+                print(f'      tabs for {", ".join(tab_stale)} are still at the '
+                      'old tempo: tabs are turned off or not installed')
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
 
         print(f'  OK  {folder.name}: '
               f'{bpm if bpm is not None else "?"} BPM '
@@ -1586,6 +1710,161 @@ def run_midi_mode(args):
     return 0
 
 
+def run_tab_mode(args):
+    """`centrifugue_host.py tab <folder>...` -- add tabs to existing renders.
+
+    Uses the BPM already recorded in each folder's info.json: a tab is a
+    grid at that tempo, so a folder that was never analysed is skipped. The
+    stems are run through Basic Pitch again for their notes; no `.mid` is
+    touched.
+    """
+    import argparse
+    presets = sorted(set(tab.GUITAR_TUNINGS) | set(tab.BASS_TUNINGS))
+    parser = argparse.ArgumentParser(
+        prog='centrifugue_host.py tab',
+        description='Write Guitar Pro .gp5 tabs for the guitar and bass '
+                    'stems of already-separated folders.')
+    parser.add_argument('folders', nargs='*',
+                        help='stem folders (default: every folder in output_dir)')
+    parser.add_argument('--dry-run', action='store_true',
+                        help='report what would be written without touching anything')
+    parser.add_argument('--force', action='store_true',
+                        help='write tabs again for stems that already have one')
+    parser.add_argument('--tuning', action='append', default=[], metavar='PRESET',
+                        help='tuning for these folders instead of the configured '
+                             'one; give it twice to set guitar and bass. '
+                             f'One of: {", ".join(presets)}')
+    parser.add_argument('--stem', action='append', default=[], metavar='NAME',
+                        help='only this stem (may be repeated)')
+    parsed = parser.parse_args(args)
+
+    tunings, chosen = {}, {}
+    for name in parsed.tuning:
+        roles = tab.tuning_roles(name)
+        if not roles:
+            print(f'unknown tuning {name!r}; one of: {", ".join(presets)}')
+            return 2
+        if len(roles) > 1:
+            # `standard` is for both; a preset for one of them wins over it
+            for role in roles:
+                tunings.setdefault(role, name)
+            continue
+        role = roles[0]
+        if chosen.get(role, name) != name:
+            print(f'two {role} tunings given: {chosen[role]} and {name}')
+            return 2
+        tunings[role] = chosen[role] = name
+
+    config = load_config()
+    stored = config.get('tab')
+    # Asking for tabs by name overrides `enabled: false` in the config
+    config['tab'] = dict(stored if isinstance(stored, dict) else {}, enabled=True)
+    settings = tab.tab_settings(config)
+
+    unknown = [name for name in parsed.stem if name not in settings['stems']]
+    if unknown:
+        print(f'no tab is written for {", ".join(unknown)}: tab.stems is '
+              f'{", ".join(settings["stems"])}')
+        return 2
+    asked = {tab.role_of(name) for name in parsed.stem}
+    for role, name in chosen.items():
+        if asked and role not in asked:
+            print(f'note: {name} is a {role} tuning and no {role} stem was '
+                  'asked for')
+
+    python = midi.find_python(PROJECT_ROOT)
+    if python is None and not parsed.dry_run:
+        print(midi.NOT_INSTALLED)
+        return 1
+
+    if parsed.folders:
+        folders = [Path(os.path.expanduser(f)) for f in parsed.folders]
+    else:
+        folders = sorted(f for f in get_download_dir().iterdir() if f.is_dir())
+
+    written = skipped = failed = 0
+    for folder in folders:
+        if not folder.is_dir():
+            continue
+        stems = postprocess.find_stems(folder)
+        jobs, _ = tab.plan_jobs(stems, settings, parsed.stem or None, tunings)
+        if not jobs:
+            # Scanning output_dir passes many folders that are not songs;
+            # one named on the command line deserves an answer
+            if parsed.folders:
+                print(f'  --  {folder.name}: no '
+                      f'{" or ".join(parsed.stem or settings["stems"])} stem')
+                skipped += 1
+            continue
+
+        # Without --force a `.gp5` that is already there is left alone,
+        # and only the stems that have none are written
+        if not parsed.force:
+            have = set(tab.existing_tabs(stems))
+            jobs = [job for job in jobs if job['stem'] not in have]
+            if not jobs:
+                print(f'  --  {folder.name}: already has tabs (use --force)')
+                skipped += 1
+                continue
+        only = [job['stem'] for job in jobs]
+
+        try:
+            info = json.loads((folder / 'info.json').read_text())
+            bpm = info.get('analysis', {}).get('bpm')
+            recorded = info.get('tab')
+            title = (info.get('song') or {}).get('title')
+        except (OSError, ValueError, AttributeError):
+            bpm = recorded = title = None
+        tempo, source = midi.resolve_tempo(bpm)
+        if source != 'analysis':
+            print(f'  !!  {folder.name}: no tempo recorded; run analyze first')
+            failed += 1
+            continue
+
+        plan = ', '.join(f'{job["stem"]} ({job["tuning"]})' for job in jobs)
+        if parsed.dry_run:
+            print(f'  ?   {folder.name}: would write {plan} '
+                  f'at {tab.file_tempo(tempo)} BPM')
+            continue
+
+        scratch = tempfile.mkdtemp(prefix='centrifugue-notes-')
+        try:
+            notes = {name: Path(scratch) / f'{name}.notes.json' for name in only}
+
+            def echo(message):
+                print(f'      {message}')
+
+            problems = midi.collect_notes(stems, config, python, notes, log=echo)
+            block = tab_stem_folder(
+                folder, config, bpm, notes, title=title or folder.name,
+                problems=problems, only=only, tunings=tunings, log=echo)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        postprocess.set_info_block(folder, 'tab',
+                                   tab.merge_blocks(recorded, block))
+        if block['files']:
+            written += 1
+            print(f'  OK  {folder.name}: '
+                  + ', '.join(f'{f["filename"]} ({f["tuning"]}, '
+                              f'{f["note_count"]} notes, '
+                              f'{f["dropped_note_count"]} dropped, '
+                              f'{f["bend_count"]} bends)'
+                              for f in block['files'])
+                  + f' at {block["tempo_in_file"]} BPM')
+            for warning in block['warnings']:
+                print('      ' + (f'{warning["stem"]}: ' if warning['stem'] else '')
+                      + warning['message'])
+        else:
+            failed += 1
+            print(f'  !!  {folder.name}: {block["reason"]}')
+
+    if parsed.dry_run:
+        print('\ndry run: nothing changed')
+    else:
+        print(f'\n{written} written, {skipped} skipped, {failed} failed')
+    return 0
+
+
 def adopt_legacy_job():
     """One-time import of a pre-queue job so it is not orphaned."""
     if jobq.get_queue_path().exists():
@@ -1610,6 +1889,9 @@ def main():
 
     if len(sys.argv) > 1 and sys.argv[1] == 'midi':
         sys.exit(run_midi_mode(sys.argv[2:]))
+
+    if len(sys.argv) > 1 and sys.argv[1] == 'tab':
+        sys.exit(run_tab_mode(sys.argv[2:]))
 
     # Check for stale jobs on startup
     adopt_legacy_job()

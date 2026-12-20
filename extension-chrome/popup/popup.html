@@ -256,7 +256,31 @@
       color: #888;
       margin-top: 2px;
     }
-    #settingsStatus, #vocalMidiStatus {
+    .tab-tunings {
+      display: flex;
+      gap: 8px;
+    }
+    .tab-tunings > div {
+      flex: 1;
+      min-width: 0;
+    }
+    #settings .tab-tunings label {
+      margin: 0 0 2px;
+      font-size: 10px;
+      color: #888;
+    }
+    .tab-tunings select {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 5px 4px;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      background: white;
+      font-size: 12px;
+      font-family: inherit;
+      color: #333;
+    }
+    #settingsStatus, #vocalMidiStatus, #tabTuningStatus {
       margin-top: 6px;
       font-size: 11px;
       color: #888;
@@ -350,6 +374,33 @@
     <div class="settings-note">
       Bend every note keeps each note's slide, in a .mid with one track per
       pitch. Single track is one track; notes that overlap lose their slide.
+    </div>
+    <div class="setting-name">Guitar Pro tab tuning</div>
+    <div class="tab-tunings">
+      <div>
+        <label for="guitarTuning">Guitar</label>
+        <select id="guitarTuning" data-setting="guitar_tuning">
+          <option value="standard">Standard</option>
+          <option value="drop_d">Drop D</option>
+          <option value="d_standard">D standard</option>
+          <option value="drop_c">Drop C</option>
+          <option value="drop_b">Drop B</option>
+          <option value="b_standard_7">7-string</option>
+        </select>
+      </div>
+      <div>
+        <label for="bassTuning">Bass</label>
+        <select id="bassTuning" data-setting="bass_tuning">
+          <option value="standard">Standard</option>
+          <option value="bass_drop_d">Drop D</option>
+          <option value="bass_5_string">5-string</option>
+        </select>
+      </div>
+    </div>
+    <div id="tabTuningStatus"></div>
+    <div class="settings-note">
+      The tuning the .gp5 tabs are written in. Notes below the lowest
+      string are left out, so pick the tuning the song is played in.
     </div>
   </details>
   <script src="popup.js"></script>

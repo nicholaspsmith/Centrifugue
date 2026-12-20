@@ -91,7 +91,8 @@ confirms it. Reopen the popup to see the new path.
   "output_dir": "~/Downloads",
   "naming": { "style": "lowercase_ascii", "max_length": 80 },
   "write_info_json": true,
-  "midi": { "enabled": true, "stems": ["bass", "vocals", "other", "guitar", "piano"] }
+  "midi": { "enabled": true, "stems": ["bass", "vocals", "other", "guitar", "piano"] },
+  "tab": { "enabled": true, "guitar_tuning": "standard", "bass_tuning": "standard" }
 }
 ```
 
@@ -105,6 +106,14 @@ confirms it. Reopen the popup to see the new path.
 | `midi.enabled` | bool | `true` | Write a `.mid` beside each pitched stem. See [MIDI for each stem](#midi-for-each-stem). |
 | `midi.stems` | string[] | `bass`, `vocals`, `other`, `guitar`, `piano` | Which stems to transcribe. `drums` is never transcribed. |
 | `midi.params` | object | see [MIDI for each stem](#midi-for-each-stem) | Basic Pitch settings per stem. |
+| `tab.enabled` | bool | `true` | Write a Guitar Pro `.gp5` beside each guitar and bass stem. See [Guitar Pro tabs](#guitar-pro-tabs). |
+| `tab.stems` | string[] | `guitar`, `other`, `bass` | Which stems may get a tab. `other` is used only when there is no `guitar` stem. |
+| `tab.guitar_tuning` | string | `standard` | Tuning preset for guitar tabs. Also in the popup's Settings. |
+| `tab.bass_tuning` | string | `standard` | Tuning preset for bass tabs. Also in the popup's Settings. |
+| `tab.grid` | int | `16` | Finest note value: `4`, `8`, `16` or `32`. |
+| `tab.triplets` | bool | `false` | Write a beat as an eighth-note triplet when its notes fit one better. |
+| `tab.max_stretch` | int | `4` | Widest chord, in frets, before a fingering is avoided. |
+| `tab.weights` | object | see [Guitar Pro tabs](#guitar-pro-tabs) | What the fingering search prefers. |
 | `max_paused_jobs` | int | `2` | Most conversions that may be paused at once. A paused job stays in memory (including GPU memory), so this is capped deliberately. `0` disables pausing. |
 
 ### Queue
@@ -142,6 +151,8 @@ Stems are named by stem type:
 ├── bass_157bpm_C#min.flac
 ├── vocals_157bpm_C#min.mid
 ├── bass_157bpm_C#min.mid
+├── bass_157bpm_C#min.gp5
+├── rockhard_foolio.gp5
 ├── vocals.alc
 ├── drums.alc
 ├── bass.alc
@@ -152,7 +163,8 @@ Stems are named by stem type:
 The `_157bpm_C#min` tail, the `.alc` clips and the `.als` come from key/BPM
 detection; see [Key and BPM detection](#key-and-bpm-detection). The `.mid`
 files are each stem's notes; see [MIDI for each stem](#midi-for-each-stem).
-All can be turned off.
+The `.gp5` files are tabs; see [Guitar Pro tabs](#guitar-pro-tabs). All can
+be turned off.
 
 Re-downloading the same song with the **same** genre and quality replaces the
 folder. A **different** genre or quality creates a separate
@@ -234,8 +246,9 @@ safe: the filename suffix is replaced rather than appended, and any `.asd`
 Live wrote is renamed alongside its audio so the analysis is not orphaned.
 A stem's `.mid` is renamed with it too, and the ones `info.json` records
 are written again if the tempo changed (a `.mid` you put there yourself is
-never rewritten). `--no-rename`, `--no-tags`, `--no-als` and `--no-midi` narrow what
-gets written.
+never rewritten). The same goes for `.gp5` tabs, each in the tuning it was
+written in. `--no-rename`, `--no-tags`, `--no-als`, `--no-midi` and
+`--no-tab` narrow what gets written.
 
 ### MIDI for each stem
 
@@ -317,6 +330,129 @@ missing; `--force` transcribes everything again. The tempo comes from the
 folder's `info.json`, so run `analyze` first on a folder that has never
 been analysed.
 
+### Guitar Pro tabs
+
+Each guitar and bass stem also gets a tab: `bass_124bpm_Fmin.flac` gets
+`bass_124bpm_Fmin.gp5`, and the folder gets one more file named after it,
+`rockhard_foolio.gp5`, with all the tab tracks together. They open in Guitar
+Pro 8 (and in TuxGuitar, MuseScore and anything else that reads GP5) at the
+detected tempo, in the tuning you chose, with a string and fret for every
+note and bends where the audio has them. Nothing leaves your machine.
+The song's title goes in the file as far as GP5 can hold it (Western
+European characters only); otherwise the folder's name does.
+
+Which stems get one:
+
+- `guitar`, when the song was split with **6 Stems**.
+- `other`, when there is no `guitar` stem. In the four-stem modes `other`
+  is everything that is not vocals, drums or bass, so the tab can pick up
+  keyboards too; `info.json` carries a warning saying so. Use 6 Stems for
+  a guitar tab worth reading.
+- `bass`, as a bass track.
+
+The notes are the ones Basic Pitch hears for the `.mid`, so a tab costs
+about a second on top of [MIDI](#midi-for-each-stem), and it is a
+transcription to correct, not a finished score: rhythm is snapped to
+sixteenth notes in 4/4 with the first downbeat at 0:00, there is one voice,
+and the only articulation written is the bend. Slides, hammer-ons, palm
+mutes and let-ring are not detected.
+
+#### Tuning
+
+Pick the tuning in the extension popup under **Settings → Guitar Pro tab
+tuning**; it is used from the next job on.
+
+| Preset | Strings, low to high |
+|--------|----------------------|
+| `standard` (guitar) | E A D G B E |
+| `drop_d` | D A D G B E |
+| `d_standard` | D G C F A D |
+| `drop_c` | C G C F A D |
+| `drop_b` | B F# B E G# C# |
+| `b_standard_7` | B E A D G B E (7 strings) |
+| `standard` (bass) | E A D G |
+| `bass_drop_d` | D A D G |
+| `bass_5_string` | B E A D G |
+
+A note below the lowest string cannot be written and is dropped; the count
+is in `info.json` (`dropped_note_count`). When a stem keeps going below the
+tuning, `info.json` also names the preset that would reach those notes
+(`suggested_tuning`). It is a suggestion only: rewrite the folder's tabs in
+it with the command below.
+
+#### Playing along with the stem
+
+GP5 files cannot hold audio. In Guitar Pro 8, open the `.gp5`, choose
+**Track → Add Audio File…** and pick the stem beside it; the audio starts
+at bar 1, where the tab does.
+
+The tab is laid out at the detected tempo, but a GP5 file can only store a
+whole number, so 143.55 BPM is written as 144 and the score runs that much
+fast against the audio: two thirds of a second by the end of a
+three-and-a-half-minute song. `info.json` has both figures
+(`tab.tempo_used`, `tab.tempo_in_file`). Guitar Pro's sync points, the
+markers above the audio track's waveform, are for pulling a bar back onto
+the recording.
+
+#### Tabs for folders separated earlier, or in another tuning
+
+```bash
+# every folder in output_dir
+python3 native-host/centrifugue_host.py tab
+
+# one folder; a preview of what would be written
+python3 native-host/centrifugue_host.py tab ~/Music/Ableton/Centrifugue/foo
+python3 native-host/centrifugue_host.py tab --dry-run
+
+# one song in drop B with a five-string bass, replacing its tabs
+python3 native-host/centrifugue_host.py tab --force \
+  --tuning drop_b --tuning bass_5_string ~/Music/Ableton/Centrifugue/foo
+
+# only the bass
+python3 native-host/centrifugue_host.py tab --force --stem bass
+```
+
+A stem that already has a `.gp5` is left alone unless you pass `--force`.
+`--tuning` takes a preset from the table; the name says whether it is for
+guitar or bass, and `standard` sets both. Without it the tunings from
+Settings are used, also when `--force` replaces a tab that was written in
+another one. `--stem` takes `guitar`, `other` or `bass`; naming `other`
+tabs it even when the folder has a guitar stem. The tempo comes from the
+folder's `info.json`, so run `analyze` first on a folder that has never
+been analysed. Without a detected tempo no tab is written at all: bars at a
+guessed tempo would not be a tab.
+
+#### Fine-tuning
+
+```json
+"tab": {
+  "enabled": true,
+  "stems": ["guitar", "other", "bass"],
+  "guitar_tuning": "drop_d",
+  "bass_tuning": "standard",
+  "grid": 16,
+  "triplets": false,
+  "max_stretch": 4,
+  "weights": { "shift": 1.0, "high_fret": 0.2, "open_string": 0.0, "string_cross": 0.3 }
+}
+```
+
+The same note can be played in several places on the neck. The fingering is
+the cheapest path through the whole song, and the weights are what it
+costs: `shift` per fret the hand moves between notes, `high_fret` per fret
+of height on the neck, `string_cross` per string crossed, `open_string` per
+open string (negative favours them). Raise `high_fret` to keep the tab near
+the nut; raise `shift` to keep it in one position. A chord wider than
+`max_stretch` frets costs 100 for each fret over, far more than the other
+terms, so with these weights it appears only where the chord cannot be
+played any narrower. A value that does not fit is ignored on its own and
+the default is used.
+
+Tabs are written by [PyGuitarPro](https://github.com/Perlence/PyGuitarPro)
+in `venv-basicpitch`. Like MIDI, they can never cost you the stems: turned
+off, not installed, or failing, the job finishes as usual and `info.json`
+records why under `tab.reason`.
+
 ## `info.json` reference
 
 Every song folder gets an `info.json` describing how the stems were produced.
@@ -384,6 +520,25 @@ Keys are always present; unavailable values are `null` rather than omitted.
 | `midi.files[].note_count` | int | Notes in the file. |
 | `midi.files[].params` | object | The full set of Basic Pitch settings used. |
 | `midi.failed[]` | object[] | `stem` and `error` for each stem that could not be transcribed. |
+| `tab` | object | Always present for stem jobs, with every key below. |
+| `tab.enabled` | bool | The `tab.enabled` setting when the job ran. |
+| `tab.reason` | string\|null | Why no tab was written (`disabled in config`, `no guitar or bass stems`, no tempo, the venv or PyGuitarPro is missing, the worker's error). `null` when at least one was. |
+| `tab.backend` | string\|null | `pyguitarpro`; `null` when disabled. |
+| `tab.pyguitarpro` | string\|null | Installed PyGuitarPro version. |
+| `tab.tempo_used` | float\|null | Detected tempo the notes were laid out at. |
+| `tab.tempo_in_file` | int\|null | Tempo stored in the files: `tempo_used` rounded. |
+| `tab.grid` | int\|null | Finest note value used. |
+| `tab.triplets` | bool\|null | Whether triplet beats were allowed. |
+| `tab.files[].stem` | string | Stem the tab was written from. |
+| `tab.files[].filename` | string | The `.gp5`, beside the stem. |
+| `tab.files[].tuning` | string | Tuning preset it was written in. |
+| `tab.files[].note_count` | int | Notes in the tab. |
+| `tab.files[].dropped_note_count` | int | Notes the instrument cannot play: below or above its range in this tuning, or one more than a chord can hold. |
+| `tab.files[].bend_count` | int | Notes written with a bend. |
+| `tab.files[].suggested_tuning` | string\|null | A preset that would reach the stem's low notes, when the one used does not. |
+| `tab.combined` | string\|null | The `.gp5` holding every tab track. |
+| `tab.failed[]` | object[] | `stem` and `error` for each stem that got no tab. |
+| `tab.warnings[]` | object[] | `stem` and `message`: `other` standing in for guitar, a tuning that is too high. `stem` is `null` when the all-tracks file could not be written. |
 
 ## Features
 
@@ -402,6 +557,8 @@ Keys are always present; unavailable values are `null` rather than omitted.
     Demucs instrument split, lossless FLAC output
 - **MIDI for Each Stem** - Bass, vocals and the other pitched stems are
   transcribed to `.mid` files that line up with the audio in Ableton Live
+- **Guitar Pro Tabs** - Guitar and bass stems become `.gp5` tabs with
+  fingerings, your tuning and bends
 - **Floating Button** - Access directly from YouTube without opening the extension
 - **Background Processing** - Continue browsing while stems are extracted
 - **Real-time Progress** - See actual Demucs progress, not just estimates
@@ -496,11 +653,13 @@ centrifugue/
 │   ├── centrifugue_info.py    # info.json builder
 │   ├── centrifugue_midi.py    # Per-stem MIDI: settings, planning, info block
 │   ├── centrifugue_midi_worker.py # Runs Basic Pitch (under venv-basicpitch)
+│   ├── centrifugue_tab.py     # Guitar Pro tabs: rhythm, fingering, bends
+│   ├── centrifugue_tab_worker.py # Writes .gp5 (under venv-basicpitch)
 │   ├── centrifugue_cookies.py # Finds a signed-in browser profile for yt-dlp
 │   └── centrifugue_queue.py   # Job queue, scheduler, pause/resume
 ├── tests/                  # pytest suite for the host modules
 ├── venv-demucs/            # Python venv (created by install.sh)
-├── venv-basicpitch/        # Python 3.11 venv for Basic Pitch (install.sh)
+├── venv-basicpitch/        # Python 3.11 venv: Basic Pitch, PyGuitarPro
 ├── build-xpi.sh            # Packages extension-firefox/ into an .xpi
 └── install.sh              # Installation script
 ```
@@ -541,6 +700,15 @@ not installed" means `install.sh` could not set Basic Pitch up: it needs
 Python 3.11 or 3.10 (`brew install python@3.11`) or `uv`; re-run
 `./install.sh` afterwards. Then add MIDI to the folders you already have
 with `python3 native-host/centrifugue_host.py midi`.
+
+### No `.gp5` files in the folder
+Read `tab.reason` in the folder's `info.json`. Songs split into four stems
+have no `guitar` stem, so the guitar tab comes from `other`; use 6 Stems for
+a real one. "PyGuitarPro could not load" or "venv-basicpitch is not
+installed" means re-running `./install.sh`. "no tempo detected" means
+key/BPM detection was turned off, failed, or found no steady beat to bar
+against. Afterwards, add tabs to the folders you already have with
+`python3 native-host/centrifugue_host.py tab`.
 
 ### Slow processing
 - Use the "Fast" quality preset for quicker results

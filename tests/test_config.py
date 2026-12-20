@@ -2,6 +2,7 @@ import json
 import pytest
 import centrifugue_config as cc
 import centrifugue_midi
+import centrifugue_tab
 
 
 @pytest.fixture(autouse=True)
@@ -105,3 +106,28 @@ def test_saving_the_vocal_midi_choice_replaces_a_broken_block(isolated_home):
     assert settings["enabled"] is True
     assert settings["params"]["vocals"]["multiple_pitch_bends"] is False
     assert settings["params"]["bass"]["maximum_frequency"] == 400.0
+
+
+# What the popup's tab tuning setting sends through `set_config`
+def test_saving_a_tab_tuning_keeps_the_rest_of_the_block():
+    cc.save_config({"tab": {"guitar_tuning": "drop_b"}})
+    saved = cc.save_config({"tab": {"bass_tuning": "bass_5_string"}})
+    tab = cc.load_config()["tab"]
+    assert saved["tab"] == tab
+    assert (tab["guitar_tuning"], tab["bass_tuning"]) == (
+        "drop_b", "bass_5_string")
+    assert tab["enabled"] is True and tab["grid"] == 16
+    assert tab["weights"] == centrifugue_tab.DEFAULT_WEIGHTS
+
+
+def test_saving_a_tab_tuning_replaces_a_broken_block(isolated_home):
+    (isolated_home / "config.json").write_text(json.dumps({"tab": "nope"}))
+    cc.save_config({"tab": {"guitar_tuning": "drop_d"}})
+    settings = centrifugue_tab.tab_settings(cc.load_config())
+    assert settings["guitar_tuning"] == "drop_d"
+    assert settings["enabled"] is True and settings["grid"] == 16
+
+
+def test_loading_config_never_shares_the_tab_defaults():
+    cc.load_config()["tab"]["weights"]["shift"] = 9
+    assert cc.load_config()["tab"]["weights"]["shift"] == 1.0
